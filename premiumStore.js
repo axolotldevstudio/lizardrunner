@@ -27,7 +27,7 @@ const stripe = Stripe(functions.config().stripe.secret_key);
 const PRODUCTS = {
   p_pirate_skin:    { priceId: 'prod_Uwabp9Oy2WsmiJ', name: 'Buccaneer' },
   p_obsidian:       { priceId: 'prod_UwaeRXCRjVBWq4', name: 'Obsidian King' },
-  p_aurora:         { priceId: 'price_REPLACE_ME_3', name: 'Aurora' },
+  p_aurora:         { priceId: 'prod_UwkQrcB9Gkl2W6', name: 'Aurora' },
   p_golden_tuatara: { priceId: 'price_REPLACE_ME_4', name: 'Golden Tuatara' },
   p_galaxy:         { priceId: 'price_REPLACE_ME_5', name: 'Galaxy' },
   p_ancient_dragon: { priceId: 'price_REPLACE_ME_6', name: 'Ancient Dragon' },
