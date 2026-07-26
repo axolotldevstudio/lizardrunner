@@ -40,7 +40,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
   }
   const allowedOrigins = (
     process.env.ALLOWED_ORIGINS ||
-    'https://lizardrunnerdev.pages.dev,https://9d8354d9.lizardrunnerdev.pages.dev,http://127.0.0.1:3000,http://localhost:3000,http://localhost:5500'
+    'https://lizardrunnerdev.pages.dev,https://9d8354d9.lizardrunnerdev.pages.dev,http://127.0.0.1:3000,http://localhost:3000,http://localhost:5500,lizardrunner.xyz'
   )
     .split(',')
     .map(origin => origin.trim())
