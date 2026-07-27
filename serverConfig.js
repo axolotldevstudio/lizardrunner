@@ -7,8 +7,7 @@
 // =====================================================
 
 const SERVER_CONFIG = {
-  //singapore: "https://lizardrunner.onrender.com",
-  europe:    "https://ip-172-31-25-40.tail12ef9e.ts.net",
+  singapore: "https://lizardrunner.onrender.com",
   global:    "https://ip-172-31-25-40.tail12ef9e.ts.net"
 };
 
@@ -18,4 +17,4 @@ window.SERVER_CONFIG = window.SERVER_CONFIG || SERVER_CONFIG;
 // Export (for Node bundlers / tests if used)
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = SERVER_CONFIG;
-}
+}   
