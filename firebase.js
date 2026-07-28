@@ -226,6 +226,18 @@ window.fbRegister = async function(email, password, username) {
   });
   await set(ref(db, `usernames/${clean.toLowerCase()}`), uid);
   console.log('[FB] fbRegister success', { uid, username: clean });
+
+  // FIX: createUserWithEmailAndPassword can trigger onAuthStateChanged
+  // immediately — before updateProfile()/set() above have finished writing
+  // displayName and the DB username record. That earlier listener run falls
+  // back to the 'Player' placeholder and nothing re-runs it afterward, so
+  // the UI can get stuck showing "Player" even though registration
+  // succeeded. Patch currentUser + the DOM directly here so the real
+  // username shows immediately regardless of that race.
+  if (window.currentUser && window.currentUser.uid === uid) {
+    window.currentUser.username = clean;
+    document.querySelectorAll('.auth-username').forEach(el => el.textContent = clean);
+  }
 };
 
 // ── Login ─────────────────────────────────────────────────────────
