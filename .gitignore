@@ -75,9 +75,9 @@ node_modules/
 !.env.example
 
 # Secrets (NEVER commit)
-**/service-account.json
-**/*-key.json
-**/private_key.pem
-**/firebase-key.json
+**\\/service-account.json
+**\\/-*-key.json
+**\\/private_key.pem
+**\\/firebase-key.json
 
 /functions

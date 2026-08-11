@@ -1,38 +1,67 @@
-# lizardrunner
+# Lizard Runner
 
-## Changing Multiplayer Servers
+Lizard Runner is a browser-based multiplayer survival game built with p5.js and Socket.IO.
+Players dodge hazards, manage temperature, and compete in short matches while the server authoritatively updates state and resolves player interactions.
 
-The multiplayer servers are configured in `serverConfig.js` at the project root.
+## Game Overview
 
-- File: `serverConfig.js` — edit the three URLs at the top of the file.
-- Supported URL formats: `http://12.34.56.78:3000` and `https://example.com` (ports optional).
+- Fast-paced lane-based survival gameplay.
+- Multiplayer matches are server-authoritative, with the server broadcasting player state and hazards.
+- The game is designed to render smoothly on the client while the server handles match logic, collisions, and state synchronization.
 
-Automatic client behavior:
+## Controls
 
-- The client uses `serverManager.js` to perform lightweight health checks against each server's `/health` endpoint before connecting.
-- The client selects the server with the lowest latency that reports `{ "status": "ok" }`.
-- If a server fails to connect or disconnects, the client will automatically attempt to fail over to another available server using exponential-ish backoff and will not hammer a failed server.
+- `Arrow Up` / `W` — move up one lane
+- `Arrow Down` / `S` — move down one lane
+- `Space` — burrow
+- `Shift` — sprint
+- `P` — push opponent
+- `F` — flick predator
+- `J` — jump
+- `→` — burst
 
-How to change a server URL:
+## Multiplayer
 
-1. Open `serverConfig.js`.
-2. Replace the corresponding URL value for `singapore`, `europe`, or `global`.
-3. Save the file and redeploy frontend (if hosted) or reload the page.
+The multiplayer experience uses Socket.IO to connect the browser client to a backend match server.
 
-How health checks work:
+Key multiplayer files:
 
-- Each multiplayer server must expose a lightweight unauthenticated GET `/health` endpoint that returns a small JSON payload, e.g. `{ "status": "ok" }`.
-- The client times out health checks after ~4 seconds and marks servers unavailable until rechecked.
+- `multiplayer.js` — client connection flow, match search, cancel, and socket event handling
+- `serverManager.js` — client-side server health checks, latency selection, and failover logic
+- `serverConfig.js` — server URL configuration for available multiplayer backends
+- `lizardserver/server.js` — authoritative multiplayer server, matchmaking, and state broadcasting
+- `lizardserver/game.js` — server-side match loop, obstacle spawning, and match resolution
 
-Files added/changed:
+### Server discovery
 
-- `serverConfig.js` — central editable server URL list.
-- `serverManager.js` — client-side health, latency, selection, and failover logic.
-- `multiplayer.js` — updated to use `serverManager` for automatic selection and failover.
-- `lizardserver/server.js` — added `/health` endpoint for server health checks.
+- The client checks server health via `/health` and picks the best available endpoint.
+- If the active server disconnects, the client attempts automatic failover to another available server.
 
-Notes:
+### Matchmaking
 
-- Do not include private credentials or Firebase service account data in frontend files.
-- If you add another server, simply add a new key/value pair to `serverConfig.js`.
+- Players search for a match using `find_match`.
+- The server groups waiting players and starts a match once enough players are available.
+- The client keeps a small queue and renders incoming server updates while preserving responsive local visuals.
+
+## Project Structure
+
+- `index.html` — main game page
+- `game.js` — core p5 game logic, rendering, and single/multiplayer handling
+- `multiplayer.js` — multiplayer UI and socket integration
+- `serverManager.js` — client server selection and health checks
+- `store.js` — in-game store logic
+- `style.css` — game styling
+- `lizardserver/` — multiplayer backend and server tests
+
+## Notes
+
+- The game uses Firebase for optional profile and leaderboard integration.
+- Do not commit private Firebase keys or service account credentials to the frontend.
+- For local testing, set `window.CONFIG.IS_DEV` or use `localhost` to enable development behavior.
+
+## Want to contribute?
+
+- Improve multiplayer smoothness by tuning server broadcast cadence and client interpolation.
+- Add additional powerups, hazards, or match modes.
+- Polish the UI and HUD for multiplayer feedback.
 
