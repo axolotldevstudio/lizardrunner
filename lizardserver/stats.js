@@ -49,8 +49,15 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
     const matchDuration = Math.floor((timestamp - startedAt) / 1000);
     const placements = calculatePlacements(players, winnerIds);
 
-    for (const player of players) {
-      if (!player.firebaseUid) continue;
+    // Only real accounts are tracked. Guests (temporary socket ids, including
+    // Newgrounds players) and bots must not create stats entries: nobody could
+    // read them, and guests could churn ids to grow the database.
+    const trackedPlayers = players.filter((p) => p && p.firebaseUid && !p.isGuest && !p.isBot);
+    if (trackedPlayers.length === 0) {
+      return;
+    }
+
+    for (const player of trackedPlayers) {
 
       const placement = placements[player.id];
       const isWinner = winnerIds.includes(player.id);
@@ -79,13 +86,13 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
     await rtdb.ref(`multiplayer/matches/${matchId}`).set({
       timestamp,
       duration: matchDuration,
-      playerCount: players.length,
+      playerCount: trackedPlayers.length,
       winners: winnerIds,
       results: placements,
       serverVerified: true
     });
 
-    console.log(`[STATS] Match ${matchId} results submitted: ${players.length} players, winners: ${winnerIds.join(',')}`);
+    console.log(`[STATS] Match ${matchId} results submitted: ${trackedPlayers.length} tracked players, winners: ${winnerIds.join(',')}`);
   } catch (err) {
     console.error('[STATS] Error submitting match results:', err);
   }

@@ -5,10 +5,15 @@ const CONFIG = (() => {
   // Treat file:// as local dev too so opening index.html directly still connects to local server
   const isLocalhost = window.location.protocol === 'file:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 
-  // Offline build (for example the Newgrounds zip): set window.LR_NG before
-  // this script, or add ?offline to the URL. Online features are turned off so
-  // the game makes no third-party calls.
-  const OFFLINE = !!window.LR_NG || new URLSearchParams(window.location.search).has('offline');
+  const params = new URLSearchParams(window.location.search);
+
+  // Newgrounds build: set window.LR_NG before this script, or add ?offline to the URL.
+  // It has no ads, no accounts and no leaderboards. Solo play works fully offline.
+  // Multiplayer is optional and casual only: the game contacts its own server only
+  // after the player opens the Multiplayer screen.
+  const NG_BUILD = !!window.LR_NG;
+  const FORCE_OFFLINE = params.has('offline');
+  const OFFLINE = NG_BUILD || FORCE_OFFLINE;
 
   // Production backend URL - update this when deploying to production
   const PRODUCTION_BACKEND_URL = 'https://lizardrunnerserver.onrender.com';
@@ -36,10 +41,13 @@ const CONFIG = (() => {
     IS_DEV: isLocalhost,
     
     // Feature flags
-    ENABLE_MULTIPLAYER: !OFFLINE,
+    // ?offline forces solo only on any build. The Newgrounds build has casual
+    // multiplayer on demand, but no accounts or leaderboards.
+    ENABLE_MULTIPLAYER: !FORCE_OFFLINE,
     ENABLE_LEADERBOARDS: !OFFLINE,
     ENABLE_STORE: true,
     OFFLINE_MODE: OFFLINE,
+    NG_BUILD: NG_BUILD,
     
     // Gameplay constants
     MAX_LOBBY_PLAYERS: 10,

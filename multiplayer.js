@@ -14,6 +14,24 @@ let connected = false;
 let matchId = null;
 let waiting = false;
 let selectedMode = 'casual';
+let connectingPromise = null;
+let disconnectTimer = null;
+let leftScreenWhileConnecting = false;
+
+// Guests (including players on Newgrounds) get a friendly temporary name so
+// matches do not show every guest as "Player".
+function getGuestName() {
+  try {
+    let name = localStorage.getItem('lizardrun_guest_name');
+    if (!name) {
+      name = 'Lizard' + String(Math.floor(1000 + Math.random() * 9000));
+      localStorage.setItem('lizardrun_guest_name', name);
+    }
+    return name;
+  } catch (e) {
+    return '';
+  }
+}
 
 // If an input is present to override server selection, keep its value
 if (mpServerInput) {
@@ -71,10 +89,21 @@ function resetMultiplayerUi() {
 }
 
 async function connectMultiplayer() {
+  if (connectingPromise) return connectingPromise;
+  connectingPromise = doConnectMultiplayer().finally(() => { connectingPromise = null; });
+  return connectingPromise;
+}
+
+async function doConnectMultiplayer() {
   if (!window.CONFIG?.ENABLE_MULTIPLAYER) {
     setStatus('Multiplayer disabled', 'error');
     return;
   }
+  if (disconnectTimer) {
+    clearTimeout(disconnectTimer);
+    disconnectTimer = null;
+  }
+  leftScreenWhileConnecting = false;
   // If user provided a manual URL, use it; otherwise use serverManager to pick best
   const manual = getSelectedServerUrl();
 
@@ -88,6 +117,11 @@ async function connectMultiplayer() {
   if (window.fbGetIdToken) {
     const idToken = await window.fbGetIdToken();
     if (idToken) authPayload.idToken = idToken;
+  }
+  if (!authPayload.idToken) {
+    // No account: play as a guest with a local random name.
+    const guestName = getGuestName();
+    if (guestName) authPayload.guestName = guestName;
   }
 
   let connectResult = null;
@@ -132,6 +166,15 @@ async function connectMultiplayer() {
     window.multiplayer.socket = socket;
     window.multiplayer.serverUrl = connectResult.url || preferredServerUrl || null;
   }
+  if (leftScreenWhileConnecting) {
+    // The player left the Multiplayer screen while the connection was opening.
+    leftScreenWhileConnecting = false;
+    try { socket.removeAllListeners(); socket.disconnect(); } catch (e) {}
+    socket = null;
+    if (window.multiplayer) window.multiplayer.socket = null;
+    resetMultiplayerUi();
+    return;
+  }
   if (window.__lrAttachSocketPerfTracking) {
     window.__lrAttachSocketPerfTracking(socket);
   }
@@ -154,7 +197,10 @@ async function connectMultiplayer() {
       if (payload?.playerId) {
         window.multiplayer.playerId = payload.playerId;
       }
-      s.emit('get_ranked_profile');
+      // Ranked play needs an account. Guest builds (Newgrounds) skip this.
+      if (typeof window.fbGetIdToken === 'function' || window.currentUser) {
+        s.emit('get_ranked_profile');
+      }
     });
 
     s.on('disconnect', async (reason) => {
@@ -257,6 +303,14 @@ async function connectMultiplayer() {
     if (window.onMultiplayerMatchEnd) {
       window.onMultiplayerMatchEnd(result);
     }
+    // The match is over, so the game needs no server connection. Close it
+    // (ranked players get a short window first to receive their ELO update).
+    if (disconnectTimer) clearTimeout(disconnectTimer);
+    const delay = result?.mode === 'ranked' ? 8000 : 400;
+    disconnectTimer = setTimeout(() => {
+      disconnectTimer = null;
+      if (!waiting) disconnectMultiplayer();
+    }, delay);
   });
 
   // Server-side ranked ELO updates after match completion
@@ -307,19 +361,63 @@ function cancelFind() {
   logMultiplayer('Canceled match search');
 }
 
+// Close the online session on purpose. Removing the handlers first stops the
+// automatic failover from reconnecting.
+function disconnectMultiplayer() {
+  if (disconnectTimer) {
+    clearTimeout(disconnectTimer);
+    disconnectTimer = null;
+  }
+  waiting = false;
+  matchId = null;
+  connected = false;
+  const oldSocket = socket;
+  socket = null;
+  if (window.multiplayer) window.multiplayer.socket = null;
+  if (oldSocket) {
+    try {
+      oldSocket.removeAllListeners();
+      oldSocket.disconnect();
+    } catch (e) {}
+    logMultiplayer('Disconnected from server');
+  }
+  resetMultiplayerUi();
+  if (window.CONFIG?.ENABLE_MULTIPLAYER) mpConnectBtn.disabled = false;
+}
+
 function showMultiplayerScreen() {
   if (!window.CONFIG?.ENABLE_MULTIPLAYER) {
     setStatus('Multiplayer is disabled in this build', 'error');
     return;
   }
+  if (disconnectTimer) {
+    clearTimeout(disconnectTimer);
+    disconnectTimer = null;
+  }
   document.getElementById('start-screen').classList.add('hidden');
   document.getElementById('gameover-screen').classList.add('hidden');
   document.getElementById('multiplayer-screen').classList.remove('hidden');
+  if (window.CONFIG?.NG_BUILD) {
+    // No accounts on Newgrounds: always casual, and connect on open so a
+    // player can go straight to "Find match".
+    setMode('casual');
+    if (!socket || !socket.connected) {
+      connectMultiplayer();
+    }
+  }
 }
 
 function hideMultiplayerScreen() {
   document.getElementById('multiplayer-screen').classList.add('hidden');
   document.getElementById('start-screen').classList.remove('hidden');
+  leftScreenWhileConnecting = true;
+  // Leaving the screen ends online play: cancel any search and close the socket.
+  if (socket) {
+    if (waiting) {
+      try { socket.emit('cancel_find'); } catch (e) {}
+    }
+    disconnectMultiplayer();
+  }
 }
 
 mpConnectBtn.addEventListener('click', connectMultiplayer);
@@ -342,6 +440,7 @@ window.multiplayer = {
   isConnected: () => connected,
   getMatchId: () => matchId,
   connect: connectMultiplayer,
+  disconnect: disconnectMultiplayer,
   findMatch,
   cancelFind,
   show: showMultiplayerScreen,

@@ -2,7 +2,7 @@
 // This lets the server show crashes that only happen for players.
 (function () {
   'use strict';
-  if (window.LR_NG) return; // offline Newgrounds build makes no network calls
+  if (window.LR_NG) return; // Newgrounds build does not send crash reports
 
   const MAX_REPORTS = 5;
   let sent = 0;

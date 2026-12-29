@@ -77,6 +77,17 @@ function createServerInstance(port = process.env.PORT || 3001) {
         return true;
       }
 
+      // Newgrounds hosts the game build (uploads.ungrounded.net, in a frame on
+      // newgrounds.com). Only secure pages are allowed.
+      if (
+        candidateUrl.protocol === 'https:' &&
+        (candidateHost === 'newgrounds.com' ||
+          candidateHost.endsWith('.newgrounds.com') ||
+          candidateHost.endsWith('.ungrounded.net'))
+      ) {
+        return true;
+      }
+
       if (allowedOrigins.includes(origin)) {
         return true;
       }
@@ -215,6 +226,12 @@ function createServerInstance(port = process.env.PORT || 3001) {
       } catch (err) {
         // ignore
       }
+    }
+
+    // Guests (no account) may send a temporary local name. It is cleaned the
+    // same way as account names so markup can never reach other players.
+    if (!displayName && isGuest) {
+      displayName = normalizePublicUsername(auth.guestName) || null;
     }
 
     if (!displayName) displayName = 'Player';
@@ -498,7 +515,8 @@ function createServerInstance(port = process.env.PORT || 3001) {
     socket.on('get_ranked_profile', async () => {
       try {
         const rtdb = getRtdb();
-        if (!rtdb) {
+        if (!rtdb || player.isGuest) {
+          // Guests have no ranked profile (their id changes every session).
           socket.emit('ranked_profile', { available: false });
           return;
         }

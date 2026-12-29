@@ -591,6 +591,10 @@ new p5(function(p) {
         refreshMultiplayerPingUi();
         if (mpPingDebugEnabled) console.debug('[PING] connection error');
       });
+      if (mpPingTimer) {
+        clearInterval(mpPingTimer);
+        mpPingTimer = null;
+      }
       mpPingTimer = setInterval(() => {
         if (socket.connected) {
           mpPingStatus = 'connecting';
@@ -600,6 +604,18 @@ new p5(function(p) {
           mpLatency = 0;
         }
       }, 1400);
+    };
+
+    // Stop the ping loop when a match ends or the connection closes, so no
+    // background traffic continues while the player is on the menu or solo.
+    const stopMultiplayerPing = () => {
+      if (mpPingTimer) {
+        clearInterval(mpPingTimer);
+        mpPingTimer = null;
+      }
+      mpPingStatus = 'disconnected';
+      mpLatency = 0;
+      refreshMultiplayerPingUi();
     };
 
     window.onMultiplayerMatchStart = (payload) => {
@@ -634,6 +650,7 @@ new p5(function(p) {
       if (!multiplayerRunning) return;
       multiplayerRunning = false;
       gameRunning = false;
+      stopMultiplayerPing();
       const winnerIds = result.winnerIds || [];
       const youWon = winnerIds.includes(mpMyId);
       const title = youWon ? 'Victory!' : (winnerIds.length ? 'Defeat' : 'Match Over');
@@ -655,14 +672,8 @@ new p5(function(p) {
       mpObstacleHistory = {};
       mpObstacleKeySeq = 0;
       mpPredatorAlert = '';
-      mpPingStatus = 'disconnected';
-      mpLatency = 0;
-      refreshMultiplayerPingUi();
+      stopMultiplayerPing();
       setMobileControlsVisible(false);
-      if (mpPingTimer) {
-        clearInterval(mpPingTimer);
-        mpPingTimer = null;
-      }
       document.getElementById('multiplayer-screen')?.classList.remove('hidden');
       document.getElementById('start-screen')?.classList.remove('hidden');
       document.getElementById('gameover-screen')?.classList.add('hidden');
