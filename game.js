@@ -77,6 +77,37 @@ function writeStored(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
 }
 
+// Control hint preference. Players who know the keys can hide the in-run hints
+// and first-run tips. Touch buttons are never hidden by this setting.
+const HIDE_HINTS_KEY = 'lizardrun_hide_hints';
+let hideControlHints = false;
+try { hideControlHints = localStorage.getItem(HIDE_HINTS_KEY) === '1'; } catch (e) {}
+
+function syncHideControlHintsUI() {
+  document.querySelectorAll('.hide-hints-toggle').forEach((el) => {
+    el.checked = hideControlHints;
+  });
+}
+
+function setHideControlHints(value) {
+  hideControlHints = !!value;
+  try { localStorage.setItem(HIDE_HINTS_KEY, hideControlHints ? '1' : '0'); } catch (e) {}
+  syncHideControlHintsUI();
+}
+
+function initHideControlHintsUI() {
+  document.querySelectorAll('.hide-hints-toggle').forEach((el) => {
+    el.checked = hideControlHints;
+    el.addEventListener('change', () => setHideControlHints(el.checked));
+  });
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initHideControlHintsUI);
+} else {
+  initHideControlHintsUI();
+}
+
 const DAILY_MISSIONS = [
   { id: 'distance', label: 'Run 300m', target: 300, reward: 15, unit: 'm' },
   { id: 'dodges', label: 'Dodge 15 hazards', target: 15, reward: 20, unit: '' },
@@ -1846,34 +1877,37 @@ new p5(function(p) {
     p.textSize(Math.max(8, Math.round(9 * sy)));
     p.text('+' + earnedThisRun + ' scales', cx, Math.round(49 * sy));
 
-    // Compact 2x2 control hints on the right.
-    const cellW = Math.round(136 * scaleX);
-    const cellH = Math.round(20 * sy);
-    const rowGap = Math.round(4 * sy);
-    const colGap = Math.round(5 * scaleX);
-    const gridW = cellW * 2 + colGap;
-    // Leave room for the fixed mute button at the top-right of the screen.
-    const rightClear = IS_TOUCH_DEVICE ? 0 : 42;
-    const gridX = W - padX - gridW - rightClear;
-    const gridY = Math.round(((LANE_TOP - 2) - (cellH * 2 + rowGap)) / 2);
+    // Compact 2x2 control hints on the right. Players can hide these once they
+    // know the keys.
+    if (!hideControlHints) {
+      const cellW = Math.round(136 * scaleX);
+      const cellH = Math.round(20 * sy);
+      const rowGap = Math.round(4 * sy);
+      const colGap = Math.round(5 * scaleX);
+      const gridW = cellW * 2 + colGap;
+      // Leave room for the fixed mute button at the top-right of the screen.
+      const rightClear = IS_TOUCH_DEVICE ? 0 : 42;
+      const gridX = W - padX - gridW - rightClear;
+      const gridY = Math.round(((LANE_TOP - 2) - (cellH * 2 + rowGap)) / 2);
 
-    const burrowReady = tuatara.burrowCooldown === 0;
-    const burstReady = tuatara.burstCooldown === 0;
-    const sprintReady = tuatara.energy > 0;
-    const jumpReady = tuatara.jumpCooldown === 0;
-    const seconds = (n) => Math.ceil(n / 60) + 's';
-    const key = (k) => (IS_TOUCH_DEVICE ? '' : k + '  ');
-    const cells = [
-      [key('SPACE') + 'Burrow' + (tuatara.inBurrow ? ' ↓' : burrowReady ? '' : ' ' + seconds(tuatara.burrowCooldown)), burrowReady, [107, 214, 111]],
-      [key('→') + 'Burst' + (burstReady ? '' : ' ' + seconds(tuatara.burstCooldown)), burstReady, [111, 180, 234]],
-      [key('SHIFT') + 'Sprint' + (sprintReady ? '' : ' 0%'), sprintReady, [242, 193, 78]],
-      [key('J') + 'Jump' + (jumpReady ? '' : ' ' + seconds(tuatara.jumpCooldown)), jumpReady, [238, 244, 230]],
-    ];
-    cells.forEach((cell, i) => {
-      const col = i % 2;
-      const row = Math.floor(i / 2);
-      drawControlPill(gridX + col * (cellW + colGap), gridY + row * (cellH + rowGap), cellW, cellH, cell[0], cell[1], cell[2]);
-    });
+      const burrowReady = tuatara.burrowCooldown === 0;
+      const burstReady = tuatara.burstCooldown === 0;
+      const sprintReady = tuatara.energy > 0;
+      const jumpReady = tuatara.jumpCooldown === 0;
+      const seconds = (n) => Math.ceil(n / 60) + 's';
+      const key = (k) => (IS_TOUCH_DEVICE ? '' : k + '  ');
+      const cells = [
+        [key('SPACE') + 'Burrow' + (tuatara.inBurrow ? ' ↓' : burrowReady ? '' : ' ' + seconds(tuatara.burrowCooldown)), burrowReady, [107, 214, 111]],
+        [key('→') + 'Burst' + (burstReady ? '' : ' ' + seconds(tuatara.burstCooldown)), burstReady, [111, 180, 234]],
+        [key('SHIFT') + 'Sprint' + (sprintReady ? '' : ' 0%'), sprintReady, [242, 193, 78]],
+        [key('J') + 'Jump' + (jumpReady ? '' : ' ' + seconds(tuatara.jumpCooldown)), jumpReady, [238, 244, 230]],
+      ];
+      cells.forEach((cell, i) => {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        drawControlPill(gridX + col * (cellW + colGap), gridY + row * (cellH + rowGap), cellW, cellH, cell[0], cell[1], cell[2]);
+      });
+    }
 
     // Danger flash.
     if (temp >= 29 || temp <= 9.5) {
@@ -1884,7 +1918,7 @@ new p5(function(p) {
     }
 
     // First-run tips (single-player only, shown once on a new browser).
-    if (showFirstRunTips && !multiplayerRunning) {
+    if (showFirstRunTips && !multiplayerRunning && !hideControlHints) {
       let tip = '';
       if (framesSurvived < 300) {
         tip = IS_TOUCH_DEVICE
@@ -2059,7 +2093,8 @@ new p5(function(p) {
 
   // ── Keys ─────────────────────────────────────────────────────────
   p.keyPressed = function() {
-    if (!gameRunning) return;
+    // Let the pause menu use the keyboard (for example Space on its checkbox).
+    if (!gameRunning || paused) return;
     const k = p.keyCode;
     if (window.CONFIG?.DEBUG) console.debug('[GAME] keyPressed', { key: p.key, keyCode: k });
     if (multiplayerRunning && window.multiplayer?.socket) {

@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
-  <link rel="stylesheet" href="style.css?v=8"/>
+  <link rel="stylesheet" href="style.css?v=9"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -117,6 +117,11 @@
           <button id="daily-btn" type="button">Daily Challenge</button>
         </div>
       </div>
+
+      <label class="option-toggle start-option" title="Hide the control hints and tips during a run">
+        <input type="checkbox" class="hide-hints-toggle" id="hide-hints-start"/>
+        <span>Hide control hints</span>
+      </label>
 
       <div id="daily-panel">
         <div id="daily-info" class="extras-line"></div>
@@ -307,23 +312,27 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-<script src="serverConfig.js?v=8"></script>
-<script src="config.js?v=8"></script>
-<script src="serverManager.js?v=8"></script>
-<script src="socketOptions.js?v=8"></script>
-<script src="multiplayerRender.js?v=8"></script>
-<script src="store.js?v=8"></script>
-<script type="module" src="firebase.js?v=8"></script>
-<script src="leaderboard.js?v=8"></script>
-<script src="multiplayer.js?v=8"></script>
-<script src="audio.js?v=8"></script>
-<script src="monitor.js?v=8"></script>
-<script src="game.js?v=8"></script>
+<script src="serverConfig.js?v=9"></script>
+<script src="config.js?v=9"></script>
+<script src="serverManager.js?v=9"></script>
+<script src="socketOptions.js?v=9"></script>
+<script src="multiplayerRender.js?v=9"></script>
+<script src="store.js?v=9"></script>
+<script type="module" src="firebase.js?v=9"></script>
+<script src="leaderboard.js?v=9"></script>
+<script src="multiplayer.js?v=9"></script>
+<script src="audio.js?v=9"></script>
+<script src="monitor.js?v=9"></script>
+<script src="game.js?v=9"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">
   <div id="pause-content">
     <h2>Paused</h2>
+    <label class="option-toggle pause-option" title="Hide the control hints and tips during a run">
+      <input type="checkbox" class="hide-hints-toggle" id="hide-hints-pause"/>
+      <span>Hide control hints</span>
+    </label>
     <div class="pause-actions">
       <button id="pause-resume" type="button">Resume</button>
       <button id="pause-restart" type="button">Restart</button>
