@@ -29,6 +29,7 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: radial-gradient(circle at 30% 20%, var(--bg-2), var(--bg-0) 70%);
   font-family: 'Poppins', system-ui, sans-serif;
   color: var(--text);
@@ -43,7 +44,13 @@ h1, h2, .card-name, #logo-lizard {
   position: relative;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
+}
+
+#game-wrapper canvas {
+  display: block;
+  touch-action: none;
 }
 
 /* ── Custom scrollbars everywhere ─────────────────────────── */
@@ -807,4 +814,228 @@ button { font-family: inherit; }
   font-size: 11px;
   color: var(--text-faint);
   margin-top: 2px;
+}
+
+/* ── Mobile touch controls (landscape) ─────────────────────── */
+/* The start screen shows touch hints on touch devices instead of key hints. */
+.touch-only { display: none; }
+body.touch-device .touch-only { display: flex; }
+body.touch-device .desktop-only { display: none; }
+
+/* Full-screen layer. Only the two side rails take touches, so a tap in the
+   middle of the game area never presses a control by mistake. */
+#mobile-controls {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#mobile-controls.hidden { display: none !important; }
+
+.mc-rail {
+  display: flex;
+  gap: 10px;
+  padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+}
+/* Left thumb: lane up and lane down, stacked for the full screen height. */
+.mc-rail-left {
+  flex-direction: column;
+  width: var(--mc-left-w, 110px);
+  padding-left: calc(10px + env(safe-area-inset-left, 0px));
+}
+/* Right thumb: two columns of action buttons, centred vertically. */
+.mc-rail-right {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  width: var(--mc-right-w, 160px);
+  padding-right: calc(10px + env(safe-area-inset-right, 0px));
+}
+.mc-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  background: rgba(30, 48, 22, 0.86);
+  color: var(--text);
+  font-family: 'Poppins', system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.mc-rail-left .mc-btn {
+  flex: 1 1 0;
+  min-height: 0;
+  font-size: clamp(22px, 7vh, 30px);
+}
+.mc-rail-right .mc-btn {
+  flex: 0 0 calc(50% - 5px);
+  height: clamp(48px, 21vh, 86px);
+  font-size: clamp(11px, 3.4vh, 14px);
+}
+.mc-btn.is-pressed {
+  background: var(--green-dark);
+  border-color: var(--green);
+  color: #08170a;
+  transform: scale(0.96);
+}
+body.mobile-controls-active #copyright-notice { display: none; }
+
+/* ── Rotate-to-landscape overlay ───────────────────────────── */
+#rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  background: radial-gradient(circle at 50% 35%, var(--bg-2), var(--bg-0) 70%);
+}
+#rotate-overlay.hidden { display: none !important; }
+.rotate-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 320px;
+  padding: 48px 0;
+}
+.rotate-icon {
+  width: 54px;
+  height: 92px;
+  border: 4px solid var(--green);
+  border-radius: 12px;
+  position: relative;
+  animation: rotate-hint 2.2s ease-in-out infinite;
+}
+.rotate-icon::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 7px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 50%;
+  background: var(--green);
+}
+@keyframes rotate-hint {
+  0%, 15% { transform: rotate(0deg); }
+  55%, 100% { transform: rotate(-90deg); }
+}
+#rotate-overlay h2 { margin: 0; color: var(--green); font-size: 24px; letter-spacing: 0.5px; }
+#rotate-overlay p { margin: 0; color: var(--text-dim); font-size: 14px; }
+
+/* ── Compact landscape menus for touch devices ─────────────── */
+/* A phone in landscape is short, so the start, game over and other menus
+   use tighter spacing and keep the main buttons on screen without scrolling. */
+@media (max-height: 520px) and (orientation: landscape) {
+  body.touch-device #start-screen,
+  body.touch-device #multiplayer-screen,
+  body.touch-device #store-screen,
+  body.touch-device #gameover-screen,
+  body.touch-device #leaderboard,
+  body.touch-device #pause-screen {
+    align-items: center;
+    padding: 6px 12px;
+  }
+  body.touch-device #start-content,
+  body.touch-device #multiplayer-content,
+  body.touch-device #gameover-content {
+    max-width: 680px;
+    max-height: 100%;
+    padding: 10px 14px 12px;
+    gap: 5px;
+  }
+  body.touch-device #logo-lizard { display: none; }
+  body.touch-device #start-content h1 { font-size: 20px; margin: 0; }
+  body.touch-device .subtitle { font-size: 11px; margin: 0; }
+
+  /* Login / register panel becomes one compact row */
+  body.touch-device .auth-panel { margin-bottom: 0; }
+  body.touch-device #auth-forms,
+  body.touch-device #auth-forms-go {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  body.touch-device #auth-toggle-btns,
+  body.touch-device #auth-toggle-btns-go { margin-bottom: 0; flex: 0 0 auto; }
+  body.touch-device .auth-tab { padding: 5px 8px; font-size: 11px; }
+  body.touch-device .auth-form { flex-direction: row; align-items: center; gap: 6px; }
+  body.touch-device .auth-form input { padding: 5px 8px; font-size: 12px; width: 115px; }
+  body.touch-device .auth-submit { padding: 6px 10px; font-size: 12px; }
+  body.touch-device .auth-logged-in { padding: 4px 10px; font-size: 12px; }
+
+  body.touch-device .start-instructions { gap: 4px; font-size: 10px; }
+  body.touch-device .start-instructions span { padding: 3px 7px; }
+  body.touch-device .start-meta { font-size: 11px; }
+  body.touch-device .scales-display { font-size: 12px; padding: 3px 10px; }
+  body.touch-device #start-buttons { flex-direction: row; gap: 8px; margin-top: 2px; }
+  body.touch-device #start-buttons button { flex: 1 1 0; padding: 9px 6px; font-size: 13px; }
+  body.touch-device #start-btn { font-size: 15px; }
+  body.touch-device #leaderboard-btn { margin-top: 0; padding: 6px 12px; font-size: 12px; }
+
+  /* Game over */
+  body.touch-device #go-icon { font-size: 26px; }
+  body.touch-device #gameover-content h2 { font-size: 18px; margin: 0; }
+  body.touch-device #go-reason { margin: 0; font-size: 11px; }
+  body.touch-device .go-stat { padding: 5px 6px; }
+  body.touch-device .go-stat-val { font-size: 14px; }
+  body.touch-device #go-buttons { flex-direction: row; gap: 8px; margin-top: 2px; }
+  body.touch-device #go-buttons button { flex: 1 1 0; padding: 9px 6px; font-size: 13px; }
+
+  /* Multiplayer lobby */
+  body.touch-device #multiplayer-content { max-width: 560px; }
+  body.touch-device #mp-actions button { padding: 8px; }
+  body.touch-device #mp-log-list { max-height: 64px; }
+
+  /* Store */
+  body.touch-device #store-layout {
+    grid-template-columns: 150px 1fr;
+    gap: 10px;
+    padding: 10px;
+    max-height: 100%;
+  }
+  body.touch-device #store-preview { padding: 8px; gap: 4px; max-height: 100%; }
+  body.touch-device #preview-canvas { max-width: 110px; }
+  body.touch-device #store-header { margin-bottom: 6px; }
+  body.touch-device #store-grid { max-height: calc(100vh - 96px); gap: 8px; }
+  body.touch-device .tab-btn { padding: 5px 10px; font-size: 12px; }
+  body.touch-device #store-close { padding: 5px 10px; }
+
+  /* Leaderboard */
+  body.touch-device #leaderboard { justify-content: flex-start; }
+  body.touch-device #leaderboard-header { margin-top: 0; padding: 8px 14px; }
+  body.touch-device #leaderboard-header h2 { font-size: 16px; }
+  body.touch-device .lb-tab-btn { padding: 7px; }
+  body.touch-device #lb-list { max-height: 52vh; padding: 6px; }
+
+  /* Pause */
+  body.touch-device #pause-content { padding: 14px 18px; gap: 8px; }
+  body.touch-device .pause-actions { flex-direction: row; }
+  body.touch-device .pause-actions button { padding: 8px 12px; }
 }

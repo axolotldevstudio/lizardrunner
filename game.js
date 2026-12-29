@@ -15,6 +15,17 @@ const ENERGY_REGEN_RATE = 0.6;
 const SPRINT_ENERGY_DRAIN = 1.2;
 const SPRINT_SPEED_MULT = 1.7;
 
+// Touch device detection. Add ?touch=1 to the URL to force touch controls on,
+// or ?touch=0 to force them off (useful for testing on a desktop browser).
+const HAS_COARSE_POINTER = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+const IS_TOUCH_DEVICE = (() => {
+  const param = new URLSearchParams(window.location.search).get('touch');
+  if (param === '1') return true;
+  if (param === '0') return false;
+  return HAS_COARSE_POINTER || (('ontouchstart' in window) && navigator.maxTouchPoints > 0);
+})();
+if (IS_TOUCH_DEVICE) document.body.classList.add('touch-device');
+
 let gameRunning = false;
 let multiplayerMode = false;
 let multiplayerRunning = false;
@@ -160,16 +171,63 @@ new p5(function(p) {
   let keys = {};
   let shieldActive = false;
   let startScreen, gameoverScreen;
+  let mobileControlsEl = null;
+  let rotateOverlayEl = null;
+  let gameCanvas = null;
+  let pausedByOrientation = false;
 
   function resize() {
-    W = p.windowWidth;
-    H = p.windowHeight;
+    const vw = p.windowWidth;
+    const vh = p.windowHeight;
+    const prev = { W, sc, laneTop: LANE_TOP, laneH: LANE_H };
+
+    // On a touch device in landscape, the controls sit in left and right
+    // thumb rails and the game canvas fills the space between them.
+    let leftPad = 0;
+    let rightPad = 0;
+    if (IS_TOUCH_DEVICE && mobileControlsEl && !mobileControlsEl.classList.contains('hidden')) {
+      leftPad  = Math.round(Math.max(84,  Math.min(128, vw * 0.13)));
+      rightPad = Math.round(Math.max(124, Math.min(190, vw * 0.19)));
+      mobileControlsEl.style.setProperty('--mc-left-w',  leftPad  + 'px');
+      mobileControlsEl.style.setProperty('--mc-right-w', rightPad + 'px');
+    }
+
+    W = Math.max(200, vw - leftPad - rightPad);
+    H = Math.max(120, vh);
     scaleX = W / BASE_W;
     scaleY = H / BASE_H;
     sc     = Math.min(scaleX, scaleY);     // uniform scale for sprites
     LANE_TOP = Math.round(60  * scaleY);
     LANE_H   = Math.round((H - LANE_TOP - Math.round(20 * scaleY)) / LANE_COUNT);
     p.resizeCanvas(W, H);
+    if (gameCanvas) {
+      gameCanvas.style('left', leftPad + 'px');
+      gameCanvas.style('top', '0px');
+    }
+
+    // If the viewport changed during a run (fullscreen or phone rotation),
+    // move the world to the new lane positions so nothing drifts out of line.
+    if (gameRunning && tuatara && prev.laneH > 0 && prev.W > 0) remapWorldToLayout(prev);
+  }
+
+  function remapWorldToLayout(prev) {
+    const mapY = (y) => LANE_TOP + (y - prev.laneTop) * (LANE_H / prev.laneH);
+    const xRatio = W / prev.W;
+    const sRatio = sc / prev.sc;
+    tuatara.y = mapY(tuatara.y);
+    tuatara.targetY = mapY(tuatara.targetY);
+    tuatara.x = Math.round(100 * scaleX);
+    tuatara.w = Math.round(44 * sc);
+    tuatara.h = Math.round(22 * sc);
+    if (Array.isArray(zones)) {
+      zones.forEach(z => { z.yTop = mapY(z.yTop); z.yBot = mapY(z.yBot); z.x *= xRatio; z.w *= xRatio; });
+    }
+    if (Array.isArray(obstacles)) {
+      obstacles.forEach(o => { o.yTop = mapY(o.yTop); o.yBot = mapY(o.yBot); o.x *= xRatio; o.w = Math.max(8, o.w * sRatio); });
+    }
+    if (Array.isArray(particles)) {
+      particles.forEach(pt => { pt.y = mapY(pt.y); pt.x *= xRatio; });
+    }
   }
 
   function getPingQuality(latency) {
@@ -343,6 +401,7 @@ new p5(function(p) {
     cnv.style('top', '0');
     cnv.style('left', '0');
     cnv.style('z-index', '0');
+    gameCanvas = cnv;
     p.noSmooth();
     p.frameRate(60);
     perfDebugEnabled = window.CONFIG?.DEBUG === true || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
@@ -360,7 +419,9 @@ new p5(function(p) {
     perfLastStatsAt = performance.now();
     perfLastFpsAt = performance.now();
     perfLastFrameAt = performance.now();
-    resize();
+    mobileControlsEl = document.getElementById('mobile-controls');
+    rotateOverlayEl = document.getElementById('rotate-overlay');
+    updateOrientationUI();
 
     startScreen    = document.getElementById('start-screen');
     gameoverScreen = document.getElementById('gameover-screen');
@@ -491,6 +552,7 @@ new p5(function(p) {
       mpPingStatus = 'disconnected';
       mpLatency = 0;
       refreshMultiplayerPingUi();
+      setMobileControlsVisible(false);
       if (mpPingTimer) {
         clearInterval(mpPingTimer);
         mpPingTimer = null;
@@ -557,11 +619,187 @@ new p5(function(p) {
         ev.preventDefault();
       }
     });
+
+    bindMobileControls();
+    window.addEventListener('orientationchange', () => {
+      updateOrientationUI();
+      setTimeout(updateOrientationUI, 150);
+    });
   };
 
   p.windowResized = function() {
-    resize();
+    updateOrientationUI();
   };
+
+  // ── Touch controls ───────────────────────────────────────────────
+  function mpLaneStepTouch(dir) {
+    if (!tuatara) return;
+    const currentLane = Number.isFinite(tuatara.visualLane)
+      ? tuatara.visualLane
+      : (Number.isFinite(tuatara.predictedLane) ? tuatara.predictedLane : (Number.isFinite(tuatara.serverLane) ? tuatara.serverLane : (tuatara.lane ?? 1)));
+    const targetLane = Math.max(0, Math.min(LANE_COUNT - 1, currentLane + dir));
+    tuatara.visualLane = targetLane;
+    tuatara.predictedLane = targetLane;
+    tuatara.lane = targetLane;
+    tuatara.targetY = laneY(targetLane);
+    tuatara.y = p.lerp(tuatara.y, tuatara.targetY, 0.75);
+    const payload = { type: 'lane', lane: targetLane, seq: ++tuatara.inputSeq, ts: performance.now() };
+    if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload);
+    window.multiplayer?.socket?.emit('input', payload);
+  }
+
+  function emitMultiplayerAction(type, extra = {}) {
+    const payload = { type, ...extra };
+    if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload);
+    window.multiplayer?.socket?.emit('input', payload);
+  }
+
+  function pressTouchControl(action) {
+    if (!gameRunning || paused || !tuatara) return;
+    const mp = multiplayerRunning && window.multiplayer?.socket;
+    if (action === 'up' || action === 'down') {
+      const dir = action === 'up' ? -1 : 1;
+      if (mp) { mpLaneStepTouch(dir); return; }
+      if (tuatara.inBurrow) return;
+      // Apply the lane change right away so a very quick tap is never lost.
+      const nextLane = Math.max(0, Math.min(LANE_COUNT - 1, tuatara.lane + dir));
+      if (nextLane !== tuatara.lane) {
+        tuatara.lane = nextLane;
+        tuatara.targetY = laneY(nextLane);
+      }
+      return;
+    }
+    if (action === 'sprint') {
+      if (mp) emitMultiplayerAction('sprint', { active: true });
+      else keys['Shift'] = true;
+      return;
+    }
+    if (action === 'burst') {
+      if (mp) emitMultiplayerAction('burst');
+      else keys['ArrowRight'] = true;
+      return;
+    }
+    if (action === 'burrow') {
+      if (mp) emitMultiplayerAction('burrow');
+      else keys[' '] = true;
+      return;
+    }
+    if (action === 'jump') {
+      if (mp) emitMultiplayerAction('jump');
+      else keys['j'] = true;
+      return;
+    }
+    if (action === 'push') {
+      if (mp) emitMultiplayerAction('push');
+      return;
+    }
+    if (action === 'flick') {
+      if (mp) emitMultiplayerAction('flick_predator');
+    }
+  }
+
+  function releaseTouchControl(action) {
+    if (action === 'sprint') {
+      if (multiplayerRunning && window.multiplayer?.socket) emitMultiplayerAction('sprint', { active: false });
+      else keys['Shift'] = false;
+    }
+    // Lane buttons act on press, so there is nothing to release here.
+  }
+
+  function resetTouchControls() {
+    if (!mobileControlsEl) return;
+    mobileControlsEl.querySelectorAll('.mc-btn.is-pressed').forEach((btn) => {
+      btn.classList.remove('is-pressed');
+      releaseTouchControl(btn.dataset.action);
+    });
+  }
+
+  // Mobile play is landscape only. On a real phone, try to go fullscreen and
+  // lock the screen to landscape when Play is tapped. If the browser does not
+  // allow it (for example iOS), the rotate overlay below asks the player to
+  // turn the phone sideways.
+  function requestMobileLandscape() {
+    if (!IS_TOUCH_DEVICE || !HAS_COARSE_POINTER) return;
+    try {
+      const root = document.documentElement;
+      if (root.requestFullscreen && !document.fullscreenElement) {
+        const req = root.requestFullscreen({ navigationUI: 'hide' });
+        if (req && req.catch) req.catch(() => {});
+      }
+    } catch (e) {}
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        const lock = screen.orientation.lock('landscape');
+        if (lock && lock.catch) lock.catch(() => {});
+      }
+    } catch (e) {}
+  }
+
+  function isPortraitViewport() {
+    return p.windowHeight > p.windowWidth;
+  }
+
+  function updateOrientationUI() {
+    if (!IS_TOUCH_DEVICE) {
+      resize();
+      return;
+    }
+    const portrait = isPortraitViewport();
+    if (rotateOverlayEl) {
+      rotateOverlayEl.classList.toggle('hidden', !portrait);
+      rotateOverlayEl.setAttribute('aria-hidden', portrait ? 'false' : 'true');
+    }
+    // Hold a single-player run while the phone is upright. A multiplayer
+    // match keeps going on the server, so it cannot be paused here.
+    if (portrait && gameRunning && !multiplayerRunning && !paused) {
+      paused = true;
+      pausedByOrientation = true;
+    } else if (!portrait && pausedByOrientation) {
+      paused = false;
+      pausedByOrientation = false;
+    }
+    setMobileControlsVisible(gameRunning);
+    resize();
+  }
+
+  function setMobileControlsVisible(visible) {
+    if (!IS_TOUCH_DEVICE || !mobileControlsEl) return;
+    resetTouchControls();
+    mobileControlsEl.querySelectorAll('.mc-mp-only').forEach((btn) => {
+      btn.classList.toggle('hidden', !multiplayerRunning);
+    });
+    const show = visible && !isPortraitViewport();
+    const wasHidden = mobileControlsEl.classList.contains('hidden');
+    mobileControlsEl.classList.toggle('hidden', !show);
+    mobileControlsEl.setAttribute('aria-hidden', show ? 'false' : 'true');
+    document.body.classList.toggle('mobile-controls-active', show);
+    if (wasHidden !== !show) resize();
+  }
+
+  function bindMobileControls() {
+    if (!IS_TOUCH_DEVICE || !mobileControlsEl) return;
+    mobileControlsEl.querySelectorAll('.mc-btn').forEach((btn) => {
+      const action = btn.dataset.action;
+      btn.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        if (!gameRunning || paused) return;
+        btn.classList.add('is-pressed');
+        if (btn.setPointerCapture) {
+          try { btn.setPointerCapture(ev.pointerId); } catch (e) {}
+        }
+        pressTouchControl(action);
+      });
+      const endPress = () => {
+        if (!btn.classList.contains('is-pressed')) return;
+        btn.classList.remove('is-pressed');
+        releaseTouchControl(action);
+      };
+      btn.addEventListener('pointerup', endPress);
+      btn.addEventListener('pointercancel', endPress);
+      btn.addEventListener('lostpointercapture', endPress);
+      btn.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    });
+  }
 
   // ── Start ────────────────────────────────────────────────────────
   function laneY(lane) {
@@ -571,6 +809,7 @@ new p5(function(p) {
 
   function startGame(isMultiplayer = false) {
     console.log('[GAME] startGame', { equipped: window.LR.equipped, multiplayer: isMultiplayer });
+    requestMobileLandscape();
     startScreen.classList.add('hidden');
     gameoverScreen.classList.add('hidden');
 
@@ -578,6 +817,8 @@ new p5(function(p) {
     multiplayerMode = isMultiplayer;
     multiplayerRunning = isMultiplayer;
     mpPredatorAlert = '';
+    pausedByOrientation = false;
+    setMobileControlsVisible(true);
 
     tuatara = {
       x: Math.round(100 * scaleX), lane: 1,
@@ -1399,6 +1640,7 @@ new p5(function(p) {
   async function triggerDeath(title, reason, mpResult = null) {
     console.log('[GAME] triggerDeath', { title, reason, score, earnedThisRun, multiplayerMode });
     gameRunning = false;
+    setMobileControlsVisible(false);
 
     // ── Multiplayer: server is authoritative. Stats/leaderboard were already
     // recorded server-side (stats.js). Never touch single-player scales or
