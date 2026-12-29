@@ -118,7 +118,12 @@ function createServerInstance(port = process.env.PORT || 3001) {
   });
 
   app.use((req, res, next) => {
-    res.header('Access-Control-Allow-Origin', '*');
+    // Only reflect origins this server already allows. No wildcard.
+    const origin = req.headers.origin;
+    if (origin && isAllowedOrigin(origin)) {
+      res.header('Access-Control-Allow-Origin', origin);
+      res.header('Vary', 'Origin');
+    }
     res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') {
@@ -292,6 +297,12 @@ function createServerInstance(port = process.env.PORT || 3001) {
     try {
       const ip = req.ip || 'unknown';
       const now = Date.now();
+      // Drop old per-IP counters so the map cannot grow without bound.
+      if (clientErrorHits.size > 500) {
+        for (const [key, entry] of clientErrorHits) {
+          if (now - entry.start > 600000) clientErrorHits.delete(key);
+        }
+      }
       const hit = clientErrorHits.get(ip) || { count: 0, start: now };
       if (now - hit.start > 60000) { hit.count = 0; hit.start = now; }
       hit.count += 1;
@@ -315,10 +326,6 @@ function createServerInstance(port = process.env.PORT || 3001) {
       // never let error logging break anything
     }
     res.sendStatus(204);
-  });
-
-  app.get('/client-errors', (req, res) => {
-    res.json(clientErrors.slice(-20));
   });
 
   app.get('/leaderboard/multiplayer', async (req, res) => {

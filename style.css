@@ -1119,6 +1119,7 @@ body.mobile-controls-active #copyright-notice { display: none; }
     display: grid;
     grid-template-columns: minmax(0, 1fr) 230px;
     column-gap: 26px;
+    row-gap: 0;
     align-items: center;
     justify-items: center;
   }

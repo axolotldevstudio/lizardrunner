@@ -17,10 +17,11 @@ const BOT_NAMES = [
 //   senseTicks  — how early the bot notices an incoming hazard
 //   dodgeChance — chance to react to a hazard it notices
 //   moveChance  — chance to bother moving to a better temperature lane
+//   coolChance  — chance to burrow when it is dangerously hot
 const SKILLS = {
-  easy:   { senseTicks: 8,  dodgeChance: 0.65, moveChance: 0.55 },
-  normal: { senseTicks: 14, dodgeChance: 0.88, moveChance: 0.8 },
-  hard:   { senseTicks: 20, dodgeChance: 0.98, moveChance: 0.95 }
+  easy:   { senseTicks: 6,  dodgeChance: 0.45, moveChance: 0.45, coolChance: 0.35 },
+  normal: { senseTicks: 12, dodgeChance: 0.80, moveChance: 0.75, coolChance: 0.75 },
+  hard:   { senseTicks: 20, dodgeChance: 0.97, moveChance: 0.95, coolChance: 0.95 }
 };
 
 let botSeq = 0;
@@ -129,6 +130,13 @@ class Bot extends Player {
         inputs.push({ type: 'burrow' });
         return inputs;
       }
+    }
+
+    // Dangerously hot and not in a cool lane: burrow cools the lizard and
+    // keeps it safe from hazards while it waits.
+    if (this.temp > TEMP_SAFE_HI + 2 && this.burrowCooldown === 0 && !this.inBurrow && rng() < this.profile.coolChance) {
+      inputs.push({ type: 'burrow' });
+      return inputs;
     }
 
     // Too cold: a burst adds +1.4 heat and can bring the bot back into the safe zone.

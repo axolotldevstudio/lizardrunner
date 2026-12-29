@@ -134,12 +134,24 @@ describe('server bots', () => {
     lobby.cancelCountdown();
   });
 
+  test('skill levels react differently to the same hazard roll', () => {
+    // rng 0.6: easy (dodgeChance 0.45) misses it, hard (0.97) dodges it.
+    for (const [skill, shouldDodge] of [['easy', false], ['hard', true]]) {
+      const bot = new Bot('Tester', skill, fixedRng(0.6));
+      const { match } = makeBotMatch(bot);
+      bot.lane = 1;
+      match.frame = 100;
+      match.obstacles.push({ id: 1, type: 'rat', lane: 1, spawnTick: 100 - (OBSTACLE_TRAVEL_TICKS - 5) });
+      match.updateBots();
+      expect(bot.lane !== 1).toBe(shouldDodge);
+    }
+  });
+
   test('queue counts ignore bots', async () => {
     const matchmaking = new Matchmaking(makeIo(), jest.fn());
     const human = makeHuman('uid-counter');
     matchmaking.joinQueue(human, 'casual');
     const lobby = human.lobby;
-    lobby.fillWithBots ? null : null;
     // Fill directly so we do not depend on timers here.
     lobby.players.push(Bot.create(fixedRng(0.3)));
     const snapshot = matchmaking.getQueueSnapshot();

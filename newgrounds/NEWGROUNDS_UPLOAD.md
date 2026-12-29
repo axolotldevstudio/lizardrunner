@@ -40,8 +40,6 @@ On a phone: turn it sideways. Use the lane buttons on the left, and the action b
 This Newgrounds build plays solo only. It has no ads, no accounts and makes no network calls. It includes the daily challenge, daily missions, sound (with a mute button) and a local store.
 
 AI disclosure: The game code was written with help from an AI coding tool (Freebuff). All game art is drawn in code by the creator. No AI images, voices or music are used. Sound effects are generated in code.
-
-Tips and how to play: lizardrunner.xyz/how-to-play.html
 ```
 
 ## Message to send Newgrounds staff

@@ -43,6 +43,12 @@ function getYesterdayKey() {
   return getLocalDateKey(d);
 }
 
+// UTC date is used for the daily seed so players in every time zone get the
+// same seed on the same UTC day.
+function getUtcDateKey(date = new Date()) {
+  return date.toISOString().slice(0, 10);
+}
+
 // Small seeded random generator. The daily challenge uses it so every player
 // gets the same zones and hazards on the same day.
 function seededRandom(seedText) {
@@ -101,7 +107,7 @@ function refreshDailyUI() {
     if (daily && daily.date === today) {
       dailyEl.textContent = `\ud83d\udcc5 Today's daily best: ${Number(daily.best) || 0}m \u00b7 Streak: ${Number(daily.streak) || 0} day(s)`;
     } else {
-      dailyEl.textContent = '\ud83d\udcc5 A new daily run is ready \u2014 same run for everyone today';
+      dailyEl.textContent = '\ud83d\udcc5 A new daily run is ready \u2014 beat your daily best';
     }
   }
   if (missionEl) {
@@ -923,7 +929,7 @@ new p5(function(p) {
   function startGame(isMultiplayer = false, opts = {}) {
     console.log('[GAME] startGame', { equipped: window.LR.equipped, multiplayer: isMultiplayer, daily: !!opts.daily });
     dailyMode = !isMultiplayer && !!opts.daily;
-    dailyRng = dailyMode ? seededRandom('lizardrun-daily-' + getLocalDateKey()) : Math.random;
+    dailyRng = dailyMode ? seededRandom('lizardrun-daily-' + getUtcDateKey()) : Math.random;
     requestMobileLandscape();
     startScreen.classList.add('hidden');
     gameoverScreen.classList.add('hidden');
