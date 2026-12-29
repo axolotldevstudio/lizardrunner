@@ -61,6 +61,9 @@ function setMode(mode) {
   selectedMode = mode === 'ranked' ? 'ranked' : 'casual';
   mpRankedBtn?.classList.toggle('active', selectedMode === 'ranked');
   mpCasualBtn?.classList.toggle('active', selectedMode === 'casual');
+  if (mpRankedProfile) {
+    mpRankedProfile.classList.toggle('hidden', !(selectedMode === 'ranked' && window.currentUser));
+  }
 }
 
 function syncConnectedUi(s) {
@@ -68,12 +71,19 @@ function syncConnectedUi(s) {
   mpFindBtn.disabled = !connected;
   mpCancelBtn.disabled = !connected || !waiting;
   if (connected) {
-    setStatus(`Connected (${s?.id || 'socket'})`, 'success');
-    logMultiplayer('Connected to server');
+    mpConnectBtn.classList.add('hidden');
+    mpCancelBtn.classList.add('hidden');
+    setStatus('Connected', 'success');
+    logMultiplayer(`Connected to server (${s?.id || 'socket'})`);
+  } else {
+    mpConnectBtn.classList.remove('hidden');
   }
 }
 
 function resetMultiplayerUi() {
+  mpCancelBtn.classList.add('hidden');
+  mpConnectBtn.classList.remove('hidden');
+  setMode(selectedMode);
   if (!window.CONFIG?.ENABLE_MULTIPLAYER) {
     setStatus('Multiplayer disabled', 'error');
     mpConnectBtn.disabled = true;
@@ -82,8 +92,8 @@ function resetMultiplayerUi() {
     return;
   }
 
-  setMode(selectedMode);
   setStatus('Not connected');
+  mpConnectBtn.disabled = false;
   mpFindBtn.disabled = true;
   mpCancelBtn.disabled = true;
 }
@@ -187,9 +197,12 @@ async function doConnectMultiplayer() {
 
     s.on('connect_error', (error) => {
       connected = false;
+      waiting = false;
       setStatus(`Connect failed: ${error.message}`, 'error');
+      mpConnectBtn.classList.remove('hidden');
       mpFindBtn.disabled = true;
       mpCancelBtn.disabled = true;
+      mpCancelBtn.classList.add('hidden');
       logMultiplayer(`Connect error: ${error.message}`);
     });
 
@@ -229,6 +242,7 @@ async function doConnectMultiplayer() {
     if (!payload?.available) return;
     if (mpRankedProfile) {
       mpRankedProfile.textContent = `ELO: ${payload.elo || 1000} • Rank: ${payload.rank || 'Bronze'} • W/L: ${payload.rankedWins || 0}/${payload.rankedLosses || 0}`;
+      if (selectedMode === 'ranked' && window.currentUser) mpRankedProfile.classList.remove('hidden');
     }
   });
 
@@ -242,12 +256,24 @@ async function doConnectMultiplayer() {
 
   socket.on('lobby_update', (payload) => {
     if (!payload) return;
-    const countdown = payload.countdownMs != null ? ` | ${Math.ceil(payload.countdownMs / 1000)}s left` : '';
-    setStatus(`Lobby ${payload.status} (${payload.count}/${payload.maxPlayers})${countdown}`, 'info');
-    logMultiplayer(`Lobby update: ${payload.status}, ${payload.count}/${payload.maxPlayers}`);
-    // Update player count display if present
+    const count = Number(payload.count) || 0;
+    const maxPlayers = Number(payload.maxPlayers) || 2;
+    const status = String(payload.status || 'idle').toLowerCase();
+    const countdownMs = Number(payload.countdownMs) || 0;
     const pc = document.getElementById('mp-player-count');
-    if (pc) pc.textContent = `Players: ${payload.count} / ${payload.maxPlayers}`;
+    if (pc) pc.textContent = `Players: ${count} / ${maxPlayers}`;
+    logMultiplayer(`Lobby update: ${status}, ${count}/${maxPlayers}`);
+    // An idle empty lobby on connect needs no status line; keep "Connected".
+    if (status === 'idle' && count === 0) return;
+    if (status === 'starting' && countdownMs > 0) {
+      setStatus(`Match starts in ${Math.ceil(countdownMs / 1000)}s`, 'waiting');
+    } else if (status === 'waiting') {
+      setStatus(count >= 2 ? 'Opponent found. Getting ready...' : 'Waiting for opponent...', 'waiting');
+    } else if (status === 'started') {
+      setStatus('Match starting...', 'success');
+    } else {
+      setStatus(`Players: ${count} / ${maxPlayers}`, 'info');
+    }
   });
 
   socket.on('disconnect', () => {
@@ -268,6 +294,7 @@ async function doConnectMultiplayer() {
     waiting = true;
     mpFindBtn.disabled = true;
     mpCancelBtn.disabled = false;
+    mpCancelBtn.classList.remove('hidden');
     setStatus('Waiting for opponent...', 'waiting');
     logMultiplayer('Searching for a match');
   });
@@ -277,6 +304,7 @@ async function doConnectMultiplayer() {
     waiting = false;
     mpFindBtn.disabled = true;
     mpCancelBtn.disabled = true;
+    mpCancelBtn.classList.add('hidden');
     setStatus(`Match ready: ${matchId}`, 'success');
     logMultiplayer('Match started. Use the game to play.');
     if (window.onMultiplayerMatchStart) {
@@ -341,6 +369,7 @@ async function doConnectMultiplayer() {
 function findMatch() {
   if (!socket || (!connected && !socket.connected)) {
     setStatus('Not connected', 'error');
+    mpConnectBtn.classList.remove('hidden');
     return;
   }
   if (selectedMode === 'ranked' && !window.currentUser) {
@@ -357,6 +386,7 @@ function cancelFind() {
   waiting = false;
   mpFindBtn.disabled = false;
   mpCancelBtn.disabled = true;
+  mpCancelBtn.classList.add('hidden');
   setStatus('Match search canceled', 'info');
   logMultiplayer('Canceled match search');
 }
@@ -397,6 +427,8 @@ function showMultiplayerScreen() {
   document.getElementById('start-screen').classList.add('hidden');
   document.getElementById('gameover-screen').classList.add('hidden');
   document.getElementById('multiplayer-screen').classList.remove('hidden');
+  // Refresh buttons and mode details from the current login state every time.
+  resetMultiplayerUi();
   if (window.CONFIG?.NG_BUILD) {
     // No accounts on Newgrounds: always casual, and connect on open so a
     // player can go straight to "Find match".

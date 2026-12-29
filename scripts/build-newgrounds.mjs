@@ -62,7 +62,7 @@ html = html.replace(
 html = html.replace(/href="style\.css\?v=\d+"/, 'href="style.css"');
 
 // No share button on Newgrounds (no outside links), no footer links, no account panel.
-html = html.replace(/ *<button id="go-share-btn">[^<]*<\/button>\r?\n/, '');
+html = html.replace(/ *<button id="go-share-btn"[^>]*>[^<]*<\/button>\r?\n/, '');
 html = html.replace(/ *<footer id="site-footer">[\s\S]*?<\/footer>\r?\n/, '');
 html = html.replace(/\/\* SHARE BUTTON \*\/[\s\S]*?\r?\n\}\);\r?\n/, '');
 html = html.replace(
@@ -91,11 +91,11 @@ for (const dropped of ['firebase.js', 'monitor.js', 'leaderboard.js', 'premiumSt
   if (html.includes(dropped)) throw new Error(`Newgrounds build still loads ${dropped}`);
 }
 
-// Hide the login panel (there are no accounts here). Casual only: no ranked
-// buttons. Keep the mute button clear of the game.
+// Hide the account panel (there are no accounts here). Casual only: no mode
+// picker or ranked details. Keep the mute button clear of the game.
 html = html.replace(
   '</head>',
-  '  <style>\n    .auth-panel { display: none !important; }\n    #mp-ranked-btn, #mp-ranked-profile { display: none !important; }\n    #mute-btn { top: auto; bottom: 10px; right: 10px; }\n  </style>\n</head>'
+  '  <style>\n    .account-panel, .auth-panel { display: none !important; }\n    #mp-mode-picker, #mp-ranked-btn, #mp-ranked-profile, #mp-mode-hint { display: none !important; }\n    #mute-btn { top: auto; bottom: 24px; right: 10px; }\n  </style>\n</head>'
 );
 write('index.html', html);
 

@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
-  <link rel="stylesheet" href="style.css?v=2"/>
+  <link rel="stylesheet" href="style.css?v=8"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -54,67 +54,75 @@
   <div id="start-screen">
     <div id="start-content">
 
-      <div class="auth-panel">
-        <div class="auth-logged-out">
-          <div id="auth-forms">
-            <div id="auth-toggle-btns">
-              <button class="auth-tab active" data-form="login">Login</button>
-              <button class="auth-tab" data-form="register">Register</button>
+      <div class="start-topbar">
+        <div class="scales-display">🦎 <span id="start-scales">0</span> scales</div>
+        <details class="account-panel" id="account-panel-start">
+          <summary class="account-toggle" title="Log in to save scores and play ranked"><span aria-hidden="true">👤</span> <span class="account-label" data-logged-out="Log in">Log in</span></summary>
+          <div class="auth-panel account-dropdown">
+            <div class="auth-logged-out">
+              <div id="auth-forms">
+                <div class="auth-toggle-btns" id="auth-toggle-btns">
+                  <button type="button" class="auth-tab active" data-form="login">Login</button>
+                  <button type="button" class="auth-tab" data-form="register">Register</button>
+                </div>
+                <div id="form-login" class="auth-form">
+                  <input type="email" id="login-email" placeholder="Email" autocomplete="email"/>
+                  <input type="password" id="login-password" placeholder="Password" autocomplete="current-password"/>
+                  <button type="button" class="auth-submit" onclick="handleLogin('start')">Log in</button>
+                  <button type="button" class="forgot-link" onclick="handleForgot('start')">Forgot password?</button>
+                  <p class="auth-error hidden" id="login-error"></p>
+                </div>
+                <div id="form-register" class="auth-form hidden">
+                  <input type="text" id="reg-username" placeholder="Username" maxlength="20"/>
+                  <input type="email" id="reg-email" placeholder="Email"/>
+                  <input type="password" id="reg-password" placeholder="Password (min 6 chars)"/>
+                  <button type="button" class="auth-submit" onclick="handleRegister('start')">Create account</button>
+                  <p class="auth-error hidden" id="reg-error"></p>
+                </div>
+              </div>
             </div>
-            <div id="form-login" class="auth-form">
-              <input type="email" id="login-email" placeholder="Email" autocomplete="email"/>
-              <input type="password" id="login-password" placeholder="Password" autocomplete="current-password"/>
-              <button class="auth-submit" onclick="handleLogin('start')">Log in</button>
-              <button type="button" class="forgot-link" onclick="handleForgot('start')">Forgot password?</button>
-              <p class="auth-error hidden" id="login-error"></p>
-            </div>
-            <div id="form-register" class="auth-form hidden">
-              <input type="text" id="reg-username" placeholder="Username" maxlength="20"/>
-              <input type="email" id="reg-email" placeholder="Email"/>
-              <input type="password" id="reg-password" placeholder="Password (min 6 chars)"/>
-              <button class="auth-submit" onclick="handleRegister('start')">Create account</button>
-              <p class="auth-error hidden" id="reg-error"></p>
+            <div class="auth-logged-in hidden">
+              <span class="auth-greeting">👤 <span class="auth-username"></span></span>
+              <button type="button" class="auth-logout-btn" onclick="handleLogout()">Log out</button>
             </div>
           </div>
-        </div>
-        <div class="auth-logged-in hidden">
-          <span class="auth-greeting">👤 <span class="auth-username"></span></span>
-          <button class="auth-logout-btn" onclick="handleLogout()">Log out</button>
-        </div>
+        </details>
       </div>
 
-      <div id="logo-lizard">🦎</div>
-      <h1>LIZARD RUN</h1>
-      <p class="subtitle">thermoregulate or die</p>
+      <div id="logo-lizard" aria-hidden="true">🦎</div>
+      <h1>Lizard Run</h1>
+      <p class="subtitle">Stay warm. Stay alive.</p>
 
       <div class="start-instructions desktop-only">
-        <span>↑ ↓ switch lane</span>
-        <span>→ speed burst</span>
-        <span>Space hide in burrow</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd> Switch lane</span>
+        <span><kbd>→</kbd> Burst</span>
+        <span><kbd>Space</kbd> Burrow</span>
       </div>
       <div class="start-instructions touch-only">
         <span>▲ ▼ switch lane</span>
         <span>Burst for speed</span>
         <span>Burrow to hide</span>
-        <span>Sprint, jump and push with the buttons</span>
       </div>
 
-      <div class="start-meta">
-        Keep your temp in the <strong class="green-zone">green zone</strong> to survive
-      </div>
-
-      <div class="scales-display">🦎 <span id="start-scales">0</span> scales</div>
+      <p class="start-meta">Keep your temperature in the <strong class="green-zone">green zone</strong>.</p>
 
       <div id="start-buttons">
-        <button id="start-btn">Play</button>
-        <button id="multiplayer-btn">🌍 Multiplayer</button>
-        <button id="store-btn">🛒 Store</button>
+        <button id="start-btn" type="button">Play</button>
+        <div class="start-button-row">
+          <button id="multiplayer-btn" type="button">Multiplayer</button>
+          <button id="store-btn" type="button">Store</button>
+        </div>
+        <div class="start-button-row">
+          <button id="leaderboard-btn" type="button">Leaderboard</button>
+          <button id="daily-btn" type="button">Daily Challenge</button>
+        </div>
       </div>
 
-      <button id="leaderboard-btn">🏆 Leaderboard</button>
-      <button id="daily-btn" type="button">📅 Daily Challenge</button>
-      <div id="daily-info" class="extras-line"></div>
-      <div id="mission-info" class="extras-line"></div>
+      <div id="daily-panel">
+        <div id="daily-info" class="extras-line"></div>
+        <div id="mission-info" class="extras-line"></div>
+      </div>
+
       <p class="start-seo-line">Free browser game — play solo or online. No download needed.</p>
       <footer id="site-footer">
         <nav aria-label="Site links">
@@ -132,27 +140,33 @@
   <!-- ── MULTIPLAYER ───────────────────────────────────── -->
   <div id="multiplayer-screen" class="hidden">
     <div id="multiplayer-content">
-      <h2>Multiplayer</h2>
-      <p id="mp-status">Not connected</p>
-      <!-- Single Connect button will use the fixed production backend -->
-      <div id="mp-actions">
-        <button id="mp-connect-btn">Connect</button>
-        <button id="mp-find-btn">Find match</button>
-        <button id="mp-cancel-btn">Cancel</button>
-        <button id="mp-back-btn">Back</button>
+      <div class="mp-header">
+        <button id="mp-back-btn" type="button" class="btn-back">← Back</button>
+        <h2>Multiplayer</h2>
+        <span class="mp-header-spacer" aria-hidden="true"></span>
       </div>
+      <p id="mp-status">Not connected</p>
       <div id="mp-extra">
-        <div id="mp-mode-picker">
+        <div id="mp-mode-picker" role="group" aria-label="Game mode">
           <button id="mp-ranked-btn" type="button">Ranked</button>
           <button id="mp-casual-btn" type="button" class="active">Casual</button>
         </div>
+        <p id="mp-mode-hint">Casual is open to everyone. Ranked needs an account.</p>
         <div id="mp-stats-row">
           <div id="mp-player-count" aria-live="polite">Players: 0 / 2</div>
           <div id="mp-ping" aria-live="polite">Ping: --</div>
-          <div id="mp-ranked-profile" aria-live="polite">ELO: -- • Rank: --</div>
+          <div id="mp-ranked-profile" aria-live="polite" class="hidden">ELO: -- · Rank: --</div>
         </div>
       </div>
-      <div id="mp-log"><strong>Match log</strong><div id="mp-log-list"></div></div>
+      <div id="mp-actions">
+        <button id="mp-connect-btn" type="button">Connect</button>
+        <button id="mp-find-btn" type="button" disabled>Find match</button>
+        <button id="mp-cancel-btn" type="button" class="hidden" disabled>Cancel search</button>
+      </div>
+      <details id="mp-log">
+        <summary>Match details</summary>
+        <div id="mp-log-list"></div>
+      </details>
     </div>
   </div>
 
@@ -167,13 +181,13 @@
       <div id="store-right">
         <div id="store-header">
           <div class="store-tabs">
-            <button class="tab-btn active" data-tab="skins">Skins</button>
-            <button class="tab-btn" data-tab="trails">Trails</button>
-            <button class="tab-btn" data-tab="hats">Hats</button>
-            <button class="tab-btn" data-tab="powerups">Perks</button>
-            <button class="tab-btn" data-tab="premium">💎 Premium</button>
+            <button type="button" class="tab-btn active" data-tab="skins">Skins</button>
+            <button type="button" class="tab-btn" data-tab="trails">Trails</button>
+            <button type="button" class="tab-btn" data-tab="hats">Hats</button>
+            <button type="button" class="tab-btn" data-tab="powerups">Perks</button>
+            <button type="button" class="tab-btn" data-tab="premium">💎 Premium</button>
           </div>
-          <button id="store-close">✕ Back</button>
+          <button id="store-close" type="button">← Back</button>
         </div>
         <div id="store-grid"></div>
       </div>
@@ -184,36 +198,39 @@
   <div id="gameover-screen" class="hidden">
     <div id="gameover-content">
 
-      <div class="auth-panel">
-        <div class="auth-logged-out">
-          <div id="auth-forms-go">
-            <div id="auth-toggle-btns-go">
-              <button class="auth-tab active" data-form="login-go">Login</button>
-              <button class="auth-tab" data-form="register-go">Register</button>
-            </div>
-            <div id="form-login-go" class="auth-form">
-              <input type="email" id="go-login-email" placeholder="Email"/>
-              <input type="password" id="go-login-password" placeholder="Password"/>
-              <button class="auth-submit" onclick="handleLogin('go')">Log in</button>
-              <button type="button" class="forgot-link" onclick="handleForgot('go')">Forgot password?</button>
-              <p class="auth-error hidden" id="go-login-error"></p>
-            </div>
-            <div id="form-register-go" class="auth-form hidden">
-              <input type="text" id="go-reg-username" placeholder="Username"/>
-              <input type="email" id="go-reg-email" placeholder="Email"/>
-              <input type="password" id="go-reg-password" placeholder="Password"/>
-              <button class="auth-submit" onclick="handleRegister('go')">Create account</button>
-              <p class="auth-error hidden" id="go-reg-error"></p>
+      <details class="account-panel account-panel-go" id="account-panel-go">
+        <summary class="account-toggle" title="Log in to save scores"><span aria-hidden="true">👤</span> <span class="account-label" data-logged-out="Log in to save scores">Log in to save scores</span></summary>
+        <div class="auth-panel account-dropdown">
+          <div class="auth-logged-out">
+            <div id="auth-forms-go">
+              <div class="auth-toggle-btns" id="auth-toggle-btns-go">
+                <button type="button" class="auth-tab active" data-form="login-go">Login</button>
+                <button type="button" class="auth-tab" data-form="register-go">Register</button>
+              </div>
+              <div id="form-login-go" class="auth-form">
+                <input type="email" id="go-login-email" placeholder="Email"/>
+                <input type="password" id="go-login-password" placeholder="Password"/>
+                <button type="button" class="auth-submit" onclick="handleLogin('go')">Log in</button>
+                <button type="button" class="forgot-link" onclick="handleForgot('go')">Forgot password?</button>
+                <p class="auth-error hidden" id="go-login-error"></p>
+              </div>
+              <div id="form-register-go" class="auth-form hidden">
+                <input type="text" id="go-reg-username" placeholder="Username"/>
+                <input type="email" id="go-reg-email" placeholder="Email"/>
+                <input type="password" id="go-reg-password" placeholder="Password"/>
+                <button type="button" class="auth-submit" onclick="handleRegister('go')">Create account</button>
+                <p class="auth-error hidden" id="go-reg-error"></p>
+              </div>
             </div>
           </div>
+          <div class="auth-logged-in hidden">
+            <span class="auth-greeting">👤 <span class="auth-username"></span></span>
+            <button type="button" class="auth-logout-btn" onclick="handleLogout()">Log out</button>
+          </div>
         </div>
-        <div class="auth-logged-in hidden">
-          <span class="auth-greeting">👤 <span class="auth-username"></span></span>
-          <button class="auth-logout-btn" onclick="handleLogout()">Log out</button>
-        </div>
-      </div>
+      </details>
 
-      <div id="go-icon">💀</div>
+      <div id="go-icon" aria-hidden="true">💀</div>
       <h2 id="go-title">Game Over</h2>
       <p id="go-reason"></p>
 
@@ -237,10 +254,10 @@
       <p id="go-ranked-result" class="hidden"></p>
 
       <div id="go-buttons">
-        <button id="restart-btn">Play Again</button>
-        <button id="go-share-btn">📤 Share</button>
-        <button id="go-home-btn">🏠 Home</button>
-        <button id="go-store-btn">🛒 Store</button>
+        <button id="restart-btn" type="button">Play Again</button>
+        <button id="go-share-btn" type="button">Share</button>
+        <button id="go-store-btn" type="button">Store</button>
+        <button id="go-home-btn" type="button">Home</button>
       </div>
 
     </div>
@@ -248,15 +265,17 @@
 
   <!-- ── LEADERBOARD ───────────────────────────────────── -->
   <div id="leaderboard" class="hidden">
-    <div id="leaderboard-header">
-      <h2>🏆 Leaderboard</h2>
-      <button id="lb-close">✕</button>
+    <div id="leaderboard-panel">
+      <div id="leaderboard-header">
+        <h2>Leaderboard</h2>
+        <button id="lb-close" type="button" aria-label="Close leaderboard">✕</button>
+      </div>
+      <div id="leaderboard-tabs">
+        <button type="button" class="lb-tab-btn active" data-mode="singleplayer">Single-Player</button>
+        <button type="button" class="lb-tab-btn" data-mode="multiplayer">Multiplayer</button>
+      </div>
+      <ol id="lb-list"></ol>
     </div>
-    <div id="leaderboard-tabs">
-      <button class="lb-tab-btn active" data-mode="singleplayer">📊 Single-Player</button>
-      <button class="lb-tab-btn" data-mode="multiplayer">⚔️ Multiplayer</button>
-    </div>
-    <ol id="lb-list"></ol>
   </div>
 
   <!-- ── MOBILE TOUCH CONTROLS (landscape) ─────────────── -->
@@ -288,27 +307,27 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-<script src="serverConfig.js?v=2"></script>
-<script src="config.js?v=2"></script>
-<script src="serverManager.js?v=2"></script>
-<script src="socketOptions.js?v=2"></script>
-<script src="multiplayerRender.js?v=2"></script>
-<script src="store.js?v=2"></script>
-<script type="module" src="firebase.js?v=2"></script>
-<script src="leaderboard.js?v=2"></script>
-<script src="multiplayer.js?v=2"></script>
-<script src="audio.js?v=2"></script>
-<script src="monitor.js?v=2"></script>
-<script src="game.js?v=2"></script>
+<script src="serverConfig.js?v=8"></script>
+<script src="config.js?v=8"></script>
+<script src="serverManager.js?v=8"></script>
+<script src="socketOptions.js?v=8"></script>
+<script src="multiplayerRender.js?v=8"></script>
+<script src="store.js?v=8"></script>
+<script type="module" src="firebase.js?v=8"></script>
+<script src="leaderboard.js?v=8"></script>
+<script src="multiplayer.js?v=8"></script>
+<script src="audio.js?v=8"></script>
+<script src="monitor.js?v=8"></script>
+<script src="game.js?v=8"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">
   <div id="pause-content">
     <h2>Paused</h2>
     <div class="pause-actions">
-      <button id="pause-resume">Resume</button>
-      <button id="pause-restart">Restart</button>
-      <button id="pause-home">Main Menu</button>
+      <button id="pause-resume" type="button">Resume</button>
+      <button id="pause-restart" type="button">Restart</button>
+      <button id="pause-home" type="button">Main Menu</button>
     </div>
   </div>
 </div>
@@ -400,8 +419,8 @@ document.getElementById('go-share-btn')?.addEventListener('click', async () => {
     }
     await navigator.clipboard.writeText(`${text} ${url}`);
     if (btn) {
-      btn.textContent = '✅ Copied!';
-      setTimeout(() => { btn.textContent = '📤 Share'; }, 1800);
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Share'; }, 1800);
     }
   } catch (e) {
     window.prompt('Copy this link:', `${text} ${url}`);

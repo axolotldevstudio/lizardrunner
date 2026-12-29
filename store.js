@@ -253,6 +253,8 @@ function renderTab(tab) {
     const card     = document.createElement('div');
     card.className = 'store-card' + (equipped ? ' equipped' : '') + (item.premium ? ' premium-card' : '');
     card.dataset.id = item.id;
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
 
     let badgeHTML = '';
     if (equipped)          badgeHTML = '<span class="card-badge equipped-badge">Equipped</span>';
@@ -269,6 +271,12 @@ function renderTab(tab) {
       ${badgeHTML}
     `;
     card.addEventListener('click', () => selectStoreItem(tab, item));
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        selectStoreItem(tab, item);
+      }
+    });
     grid.appendChild(card);
   });
 }

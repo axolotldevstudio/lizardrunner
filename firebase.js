@@ -209,6 +209,12 @@ function updateAuthUI(loggedIn) {
     document.querySelectorAll('.auth-username').forEach(el =>
       el.textContent = window.currentUser.username);
   }
+  // The login panel is collapsed into a small pill. Show the username there
+  // when signed in, and the original prompt when signed out.
+  document.querySelectorAll('.account-label').forEach(el => {
+    if (loggedIn && window.currentUser) el.textContent = window.currentUser.username;
+    else if (el.dataset.loggedOut) el.textContent = el.dataset.loggedOut;
+  });
 }
 
 // ── Register ──────────────────────────────────────────────────────

@@ -105,9 +105,9 @@ function refreshDailyUI() {
   const daily = readStored(DAILY_KEY, null);
   if (dailyEl) {
     if (daily && daily.date === today) {
-      dailyEl.textContent = `\ud83d\udcc5 Today's daily best: ${Number(daily.best) || 0}m \u00b7 Streak: ${Number(daily.streak) || 0} day(s)`;
+      dailyEl.textContent = `Today's daily best: ${Number(daily.best) || 0}m \u00b7 ${Number(daily.streak) || 0}-day streak`;
     } else {
-      dailyEl.textContent = '\ud83d\udcc5 A new daily run is ready \u2014 beat your daily best';
+      dailyEl.textContent = "Daily challenge ready \u2014 set today's best.";
     }
   }
   if (missionEl) {
@@ -115,7 +115,9 @@ function refreshDailyUI() {
     const parts = DAILY_MISSIONS.map((m) => {
       const value = Math.floor(Math.min(m.target, ms[m.id] || 0));
       const done = ms.rewarded.includes(m.id) || (ms[m.id] || 0) >= m.target;
-      return `${m.label} ${done ? '\u2713' : `${value}/${m.target}${m.unit}`}`;
+      const label = m.id === 'distance' ? 'Run' : m.id === 'dodges' ? 'Dodge hazards' : 'Stay in green zone';
+      const progress = m.id === 'distance' ? `${value}/${m.target}m` : m.id === 'green' ? `${value}/${m.target}s` : `${value}/${m.target}`;
+      return `${label} ${done ? '\u2713' : progress}`;
     });
     missionEl.textContent = 'Missions: ' + parts.join(' \u00b7 ');
   }
@@ -143,7 +145,6 @@ let mpPingStatus = 'disconnected';
 let mpPingDebugEnabled = false;
 let mpObstacleHistory = {};
 let mpObstacleKeySeq = 0;
-let perfDebugEnabled = false;
 let perfDebugVisible = false;
 let perfOverlayEl = null;
 let perfFrameCount = 0;
@@ -207,7 +208,7 @@ function updatePerfDebugStats(deltaMs) {
 }
 
 function refreshPerfDebugOverlay() {
-  if (!perfOverlayEl) return;
+  if (!perfOverlayEl || !perfDebugVisible) return;
   const now = performance.now();
   if (now - perfOverlayLastRefreshAt < 250) return;
   perfOverlayLastRefreshAt = now;
@@ -510,18 +511,15 @@ new p5(function(p) {
     gameCanvas = cnv;
     p.noSmooth();
     p.frameRate(60);
-    perfDebugEnabled = window.CONFIG?.DEBUG === true || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    perfDebugVisible = perfDebugEnabled;
+    // The performance panel is opt-in: add ?debug=1 to the URL or press F3.
+    perfDebugVisible = window.CONFIG?.DEBUG === true || new URLSearchParams(window.location.search).get('debug') === '1';
     perfOverlayEl = document.getElementById('perf-debug-overlay');
-    if (!perfOverlayEl && perfDebugEnabled) {
+    if (!perfOverlayEl) {
       perfOverlayEl = document.createElement('div');
       perfOverlayEl.id = 'perf-debug-overlay';
-      perfOverlayEl.style.cssText = 'position:fixed;top:8px;right:8px;z-index:9999;background:rgba(6,12,18,0.85);color:#f4f4f4;padding:10px 12px;border:1px solid rgba(255,255,255,0.15);font:12px/1.4 monospace;border-radius:8px;pointer-events:none;max-width:220px;';
       document.body.appendChild(perfOverlayEl);
     }
-    if (perfOverlayEl) {
-      perfOverlayEl.style.display = perfDebugVisible ? 'block' : 'none';
-    }
+    perfOverlayEl.style.display = perfDebugVisible ? 'block' : 'none';
     perfLastStatsAt = performance.now();
     perfLastFpsAt = performance.now();
     perfLastFrameAt = performance.now();
@@ -1656,162 +1654,263 @@ new p5(function(p) {
     }
   }
 
-  function drawMultiplayerHUD() {
+  function drawHudStrip() {
     p.noStroke();
-    p.fill(10,14,8,220);
+    p.fill(10, 14, 8, 228);
     p.rect(0, 0, W, LANE_TOP - 2);
-
-    const fs = scaleY;
-    const bx = Math.round(16*scaleX);
-    const by = Math.round(14*scaleY);
-    const bw = Math.round(220*scaleX);
-    const bh = Math.round(12*scaleY);
-
-    p.fill(28,28,18); p.rect(bx,by,bw,bh,4);
-    const fillW = p.map(temp, TEMP_MIN, TEMP_MAX, 0, bw);
-    let fillCol;
-    if (temp < TEMP_SAFE_LO) fillCol = p.color(75,125,235);
-    else if (temp <= TEMP_SAFE_HI) fillCol = p.color(75,215,95);
-    else fillCol = p.color(235, p.map(temp, TEMP_SAFE_HI, TEMP_MAX, 175, 55), 38);
-    p.fill(fillCol); p.rect(bx,by,fillW,bh,4);
-    p.noFill(); p.stroke(255,255,255,35); p.strokeWeight(1); p.rect(bx,by,bw,bh,4); p.noStroke();
-
-    p.fill(195,190,165); p.textSize(Math.max(8, Math.round(10*fs))); p.textAlign(p.LEFT);
-    p.text('TEMP', bx, by - Math.round(3*scaleY));
-    p.fill(fillCol); p.textSize(Math.max(8, Math.round(11*fs))); p.textAlign(p.RIGHT);
-    p.text(temp.toFixed(1)+'°C', bx+bw, by - Math.round(3*scaleY));
-
-    p.fill(195,190,165); p.textSize(Math.max(8, Math.round(9*fs))); p.textAlign(p.RIGHT);
-    p.text(`PING ${mpLatency || mpPingAverage || 0}ms`, W - Math.round(12*scaleX), Math.round(36*scaleY));
-    p.fill(95,215,110); p.textSize(Math.max(8, Math.round(9*fs))); p.textAlign(p.LEFT);
-    p.text(`MATCH ${mpMatchId ? mpMatchId.slice(0, 6) : 'LIVE'}`, bx, Math.round(36*scaleY));
-
-    if (mpPredatorAlert) {
-      p.fill(235,80,80,230);
-      p.textSize(Math.max(12, Math.round(13*fs)));
-      p.textAlign(p.CENTER);
-      p.text(mpPredatorAlert, W / 2, Math.round(28*scaleY));
-    }
+    p.stroke(150, 200, 120, 38);
+    p.strokeWeight(1);
+    p.line(0, LANE_TOP - 2, W, LANE_TOP - 2);
+    p.noStroke();
   }
 
-  function drawHUD() {
-    // HUD bar background
+  function drawTempBar(bx, by, bw) {
+    const sy = scaleY;
+    const bh = Math.round(12 * sy);
+    const labelSize = Math.max(8, Math.round(9.5 * sy));
+    const valueSize = Math.max(8, Math.round(10.5 * sy));
+    const labelY = by - Math.round(4 * sy);
+
     p.noStroke();
-    p.fill(10,14,8,220);
-    p.rect(0, 0, W, LANE_TOP - 2);
-
-    const fs = scaleY; // font scale
-
-    // ── Temp bar ──────────────────────────────
-    const bx = Math.round(16*scaleX);
-    const by = Math.round(14*scaleY);
-    const bw = Math.round(220*scaleX);
-    const bh = Math.round(14*scaleY);
-
-    p.fill(28,28,18); p.rect(bx,by,bw,bh,4);
+    p.fill(28, 30, 20);
+    p.rect(bx, by, bw, bh, 5);
 
     const safeS = p.map(TEMP_SAFE_LO, TEMP_MIN, TEMP_MAX, 0, bw);
     const safeE = p.map(TEMP_SAFE_HI, TEMP_MIN, TEMP_MAX, 0, bw);
-    const coldW = p.map(TEMP_SAFE_LO, TEMP_MIN, TEMP_MAX, 0, bw);
+    p.fill(40, 80, 160, 95);
+    p.rect(bx, by, safeS, bh, 5, 0, 0, 5);
+    p.fill(40, 158, 60, 95);
+    p.rect(bx + safeS, by, safeE - safeS, bh);
+    p.fill(195, 78, 28, 95);
+    p.rect(bx + safeE, by, bw - safeE, bh, 0, 5, 5, 0);
 
-    p.fill(40,80,160,110);  p.rect(bx,by,coldW,bh,4,0,0,4);
-    p.fill(40,158,60,110);  p.rect(bx+safeS,by,safeE-safeS,bh);
-    p.fill(195,78,28,110);  p.rect(bx+safeE,by,bw-safeE,bh,0,4,4,0);
-
-    const fillW = p.map(temp, TEMP_MIN, TEMP_MAX, 0, bw);
+    const fillW = p.constrain(p.map(temp, TEMP_MIN, TEMP_MAX, 0, bw), 0, bw);
     let fillCol;
-    if (temp < TEMP_SAFE_LO)       fillCol = p.color(75,125,235);
-    else if (temp <= TEMP_SAFE_HI)  fillCol = p.color(75,215,95);
-    else                             fillCol = p.color(235, p.map(temp,TEMP_SAFE_HI,TEMP_MAX,175,55), 38);
-    p.fill(fillCol); p.rect(bx,by,fillW,bh,4);
+    if (temp < TEMP_SAFE_LO) fillCol = p.color(75, 125, 235);
+    else if (temp <= TEMP_SAFE_HI) fillCol = p.color(75, 215, 95);
+    else fillCol = p.color(235, p.map(temp, TEMP_SAFE_HI, TEMP_MAX, 175, 55), 38);
+    p.fill(fillCol);
+    p.rect(bx, by, fillW, bh, 5);
 
-    p.noFill(); p.stroke(255,255,255,35); p.strokeWeight(1);
-    p.rect(bx,by,bw,bh,4);
+    p.noFill();
+    p.stroke(255, 255, 255, 36);
+    p.strokeWeight(1);
+    p.rect(bx, by, bw, bh, 5);
     p.noStroke();
 
-    const labelY = by - Math.round(3*scaleY);
-    p.fill(195,190,165); p.textSize(Math.max(9, Math.round(10*fs))); p.textAlign(p.LEFT);
+    p.textAlign(p.LEFT, p.BASELINE);
+    p.textSize(labelSize);
+    p.fill(170, 180, 160);
     p.text('TEMP', bx, labelY);
-    p.fill(fillCol); p.textSize(Math.max(9, Math.round(11*fs))); p.textAlign(p.RIGHT);
-    p.text(temp.toFixed(1)+'°C', bx+bw, labelY);
+    p.textAlign(p.RIGHT, p.BASELINE);
+    p.textSize(valueSize);
+    p.fill(fillCol);
+    p.text(temp.toFixed(1) + '°C', bx + bw, labelY);
+  }
 
+  function drawEnergyBar(bx, by, bw, energyValue) {
+    const sy = scaleY;
+    const bh = Math.round(8 * sy);
+    const labelSize = Math.max(8, Math.round(8.5 * sy));
+    const labelY = by - Math.round(3 * sy);
+    const pct = p.constrain(energyValue / ENERGY_MAX, 0, 1);
 
-    const ebx = bx;
-    const eby = Math.round(40*scaleY);
-    const ebw = Math.round(220*scaleX);
-    const ebh = Math.round(10*scaleY);
-    const energyFill = p.map(tuatara.energy, 0, ENERGY_MAX, 0, ebw);
-    p.fill(28,28,18); p.rect(ebx,eby,ebw,ebh,4);
-    p.fill(95,175,235,170); p.rect(ebx,eby,energyFill,ebh,4);
-    p.noFill(); p.stroke(255,255,255,35); p.strokeWeight(1); p.rect(ebx,eby,ebw,ebh,4); p.noStroke();
-    p.fill(195,190,165); p.textSize(Math.max(8, Math.round(9*fs))); p.textAlign(p.LEFT);
-    p.text('ENERGY', ebx, eby - Math.round(3*scaleY));
-    p.fill(215,205,135); p.textSize(Math.max(8, Math.round(9*fs))); p.textAlign(p.RIGHT);
-    p.text(Math.max(0, Math.round(tuatara.energy)) + '%', ebx+ebw, eby - Math.round(3*scaleY));
-
-    // Danger flash
-    if (temp >= 29 || temp <= 9.5) {
-      const a = p.map(p.sin(p.frameCount*0.18), -1, 1, 0, 55);
-      p.fill(temp>=29 ? p.color(215,55,18,a) : p.color(55,95,215,a));
-      p.noStroke(); p.rect(0, LANE_TOP, W, H-LANE_TOP);
-    }
-
-    // ── Distance ──────────────────────────────
     p.noStroke();
-    p.fill(195,190,165); p.textSize(Math.max(9, Math.round(10*fs))); p.textAlign(p.CENTER);
-    p.text('DISTANCE', W/2, Math.round(16*scaleY));
-    p.fill(215,205,135); p.textSize(Math.max(14, Math.round(18*fs)));
-    p.text(score+'m', W/2, Math.round(34*scaleY));
-    p.fill(150,220,150,200); p.textSize(Math.max(8, Math.round(9*fs)));
-    p.text('🦎 +' + earnedThisRun, W/2, Math.round(48*scaleY));
+    p.fill(28, 30, 20);
+    p.rect(bx, by, bw, bh, 4);
+    p.fill(95, 175, 235, 195);
+    p.rect(bx, by, bw * pct, bh, 4);
+    p.noFill();
+    p.stroke(255, 255, 255, 30);
+    p.strokeWeight(1);
+    p.rect(bx, by, bw, bh, 4);
+    p.noStroke();
 
-    // ── Controls (right) ──────────────────────
-    const burrowReady = tuatara.burrowCooldown === 0;
-    const burstReady  = tuatara.burstCooldown  === 0;
-    const rx = W - Math.round(12*scaleX);
-    p.textSize(Math.max(8, Math.round(9*fs))); p.textAlign(p.RIGHT);
-    p.fill(burrowReady ? p.color(95,215,110) : p.color(115,105,85));
-    p.text('BURROW [SPACE]'+(tuatara.inBurrow?' ↓':burrowReady?' ✓':' '+Math.ceil(tuatara.burrowCooldown/60)+'s'), rx, Math.round(20*scaleY));
-    p.fill(burstReady ? p.color(95,175,235) : p.color(115,105,85));
-    p.text('BURST [→]'+(burstReady?' ✓':' '+Math.ceil(tuatara.burstCooldown/60)+'s'), rx, Math.round(34*scaleY));
-    p.fill(tuatara.energy > 0 ? p.color(255,215,90) : p.color(115,105,85));
-    p.text('SPRINT [SHIFT]'+(tuatara.energy > 0 ? '' : ' 0%'), rx, Math.round(48*scaleY));
-    p.fill(tuatara.pushCooldown > 0 ? p.color(115,105,85) : p.color(150,220,150));
-    p.text('PUSH [P]'+(tuatara.pushCooldown > 0 ? ' '+Math.ceil(tuatara.pushCooldown/60)+'s' : ''), rx, Math.round(62*scaleY));
+    p.textAlign(p.LEFT, p.BASELINE);
+    p.textSize(labelSize);
+    p.fill(150, 165, 145);
+    p.text('ENERGY', bx, labelY);
+    p.textAlign(p.RIGHT, p.BASELINE);
+    p.fill(195, 215, 235);
+    p.text(Math.max(0, Math.round(energyValue)) + '%', bx + bw, labelY);
+  }
 
-    if (shieldActive && tuatara.shieldHits > 0) {
-      p.fill(100,180,255); p.textSize(Math.max(8, Math.round(9*fs))); p.textAlign(p.RIGHT);
-      p.text('🛡 SHIELD x' + tuatara.shieldHits, rx, Math.round(48*scaleY));
+  function drawControlPill(x, y, w, h, label, ready, tint) {
+    const sy = scaleY;
+    p.noStroke();
+    if (ready) p.fill(tint[0], tint[1], tint[2], 36);
+    else p.fill(255, 255, 255, 9);
+    p.rect(x, y, w, h, 6);
+    p.fill(ready ? p.color(tint[0], tint[1], tint[2]) : p.color(115, 112, 98));
+    p.textAlign(p.CENTER, p.CENTER);
+    p.textSize(Math.max(8, Math.round(9 * sy)));
+    p.textStyle(p.BOLD);
+    p.text(label, x + w / 2, y + h / 2);
+    p.textStyle(p.NORMAL);
+  }
+
+  function drawHudPill(x, y, w, h, text, color) {
+    p.noStroke();
+    p.fill(255, 255, 255, 10);
+    p.rect(x, y, w, h, 6);
+    p.fill(color);
+    p.textAlign(p.CENTER, p.CENTER);
+    p.textSize(Math.max(8, Math.round(9 * scaleY)));
+    p.textStyle(p.BOLD);
+    p.text(text, x + w / 2, y + h / 2);
+    p.textStyle(p.NORMAL);
+  }
+
+  function drawMultiplayerHUD() {
+    drawHudStrip();
+    const sy = scaleY;
+    const padX = Math.round(14 * scaleX);
+    const barW = Math.round(220 * scaleX);
+    drawTempBar(padX, Math.round(14 * sy), barW);
+    drawEnergyBar(padX, Math.round(40 * sy), barW, tuatara?.energy ?? ENERGY_START);
+
+    // Small status line under the bars: active shield, or a simple match label.
+    p.textAlign(p.LEFT, p.BASELINE);
+    p.textSize(Math.max(8, Math.round(8.5 * sy)));
+    if (tuatara && tuatara.shieldHits > 0) {
+      p.fill(120, 185, 255);
+      p.text('Shield x' + tuatara.shieldHits, padX, Math.round(56 * sy));
+    } else {
+      p.fill(145, 160, 140);
+      p.text('Online match', padX, Math.round(56 * sy));
     }
 
-    const pu = window.LR.equipped.powerup;
-    if (pu && pu !== 'none') {
-      const pitem = STORE_ITEMS.powerups.find(x => x.id === pu);
+    // Distance in the center, with the match label or a predator warning below.
+    const cx = W / 2;
+    p.textAlign(p.CENTER, p.BASELINE);
+    p.fill(160, 170, 150);
+    p.textSize(Math.max(8, Math.round(9 * sy)));
+    p.text('DISTANCE', cx, Math.round(11 * sy));
+    p.fill(238, 228, 170);
+    p.textSize(Math.max(13, Math.round(19 * sy)));
+    p.textStyle(p.BOLD);
+    p.text(score + 'm', cx, Math.round(32 * sy));
+    p.textStyle(p.NORMAL);
+    p.fill(mpPredatorAlert ? p.color(255, 120, 110) : p.color(150, 190, 150));
+    p.textSize(Math.max(8, Math.round(9 * sy)));
+    p.text(mpPredatorAlert ? 'Predator incoming! Dodge now.' : 'Match ' + (mpMatchId ? mpMatchId.slice(0, 6) : 'live'), cx, Math.round(49 * sy));
+
+    // Ping and player count on the right.
+    const pillW = Math.round(112 * scaleX);
+    const pillH = Math.round(20 * sy);
+    const pillGap = Math.round(4 * sy);
+    const rightClear = IS_TOUCH_DEVICE ? 0 : 42;
+    const pillX = W - padX - pillW - rightClear;
+    const pillY = Math.round(((LANE_TOP - 2) - (pillH * 2 + pillGap)) / 2);
+    const pingValue = Math.round(mpLatency || mpPingAverage || 0);
+    drawHudPill(pillX, pillY, pillW, pillH, 'PING ' + pingValue + ' ms', p.color(238, 244, 230));
+    const playerCount = Object.keys(mpPlayers || {}).length || 2;
+    drawHudPill(pillX, pillY + pillH + pillGap, pillW, pillH, 'PLAYERS ' + playerCount, p.color(190, 205, 185));
+  }
+
+  function drawHUD() {
+    drawHudStrip();
+    const sy = scaleY;
+    const padX = Math.round(14 * scaleX);
+    const barW = Math.round(220 * scaleX);
+    drawTempBar(padX, Math.round(14 * sy), barW);
+    drawEnergyBar(padX, Math.round(40 * sy), barW, tuatara.energy);
+
+    // Small status line under the bars: active shield, or equipped perk name.
+    p.textAlign(p.LEFT, p.BASELINE);
+    p.textSize(Math.max(8, Math.round(8.5 * sy)));
+    if (shieldActive && tuatara.shieldHits > 0) {
+      p.fill(120, 185, 255);
+      p.text('Shield x' + tuatara.shieldHits, padX, Math.round(56 * sy));
+    } else {
+      const pu = window.LR.equipped.powerup;
+      const pitem = pu && pu !== 'none' ? STORE_ITEMS.powerups.find(x => x.id === pu) : null;
       if (pitem) {
-        p.fill(215,205,135,160); p.textSize(Math.max(8, Math.round(8*fs))); p.textAlign(p.LEFT);
-        p.text(pitem.icon+' '+pitem.name, bx, Math.round(50*scaleY));
+        p.fill(170, 165, 130);
+        p.text('Perk: ' + pitem.name, padX, Math.round(56 * sy));
       }
+    }
+
+    // Distance in the center.
+    const cx = W / 2;
+    p.textAlign(p.CENTER, p.BASELINE);
+    p.fill(160, 170, 150);
+    p.textSize(Math.max(8, Math.round(9 * sy)));
+    p.text('DISTANCE', cx, Math.round(11 * sy));
+    p.fill(238, 228, 170);
+    p.textSize(Math.max(13, Math.round(19 * sy)));
+    p.textStyle(p.BOLD);
+    p.text(score + 'm', cx, Math.round(32 * sy));
+    p.textStyle(p.NORMAL);
+    p.fill(150, 205, 150);
+    p.textSize(Math.max(8, Math.round(9 * sy)));
+    p.text('+' + earnedThisRun + ' scales', cx, Math.round(49 * sy));
+
+    // Compact 2x2 control hints on the right.
+    const cellW = Math.round(136 * scaleX);
+    const cellH = Math.round(20 * sy);
+    const rowGap = Math.round(4 * sy);
+    const colGap = Math.round(5 * scaleX);
+    const gridW = cellW * 2 + colGap;
+    // Leave room for the fixed mute button at the top-right of the screen.
+    const rightClear = IS_TOUCH_DEVICE ? 0 : 42;
+    const gridX = W - padX - gridW - rightClear;
+    const gridY = Math.round(((LANE_TOP - 2) - (cellH * 2 + rowGap)) / 2);
+
+    const burrowReady = tuatara.burrowCooldown === 0;
+    const burstReady = tuatara.burstCooldown === 0;
+    const sprintReady = tuatara.energy > 0;
+    const jumpReady = tuatara.jumpCooldown === 0;
+    const seconds = (n) => Math.ceil(n / 60) + 's';
+    const key = (k) => (IS_TOUCH_DEVICE ? '' : k + '  ');
+    const cells = [
+      [key('SPACE') + 'Burrow' + (tuatara.inBurrow ? ' ↓' : burrowReady ? '' : ' ' + seconds(tuatara.burrowCooldown)), burrowReady, [107, 214, 111]],
+      [key('→') + 'Burst' + (burstReady ? '' : ' ' + seconds(tuatara.burstCooldown)), burstReady, [111, 180, 234]],
+      [key('SHIFT') + 'Sprint' + (sprintReady ? '' : ' 0%'), sprintReady, [242, 193, 78]],
+      [key('J') + 'Jump' + (jumpReady ? '' : ' ' + seconds(tuatara.jumpCooldown)), jumpReady, [238, 244, 230]],
+    ];
+    cells.forEach((cell, i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      drawControlPill(gridX + col * (cellW + colGap), gridY + row * (cellH + rowGap), cellW, cellH, cell[0], cell[1], cell[2]);
+    });
+
+    // Danger flash.
+    if (temp >= 29 || temp <= 9.5) {
+      const a = p.map(p.sin(p.frameCount * 0.18), -1, 1, 0, 55);
+      p.fill(temp >= 29 ? p.color(215, 55, 18, a) : p.color(55, 95, 215, a));
+      p.noStroke();
+      p.rect(0, LANE_TOP, W, H - LANE_TOP);
     }
 
     // First-run tips (single-player only, shown once on a new browser).
     if (showFirstRunTips && !multiplayerRunning) {
       let tip = '';
-      if (framesSurvived < 300) tip = '\u2191 \u2193 change lane \u2014 keep TEMP in the green zone';
-      else if (framesSurvived < 650) tip = 'SPACE burrow \u00b7 \u2192 burst (burns heat) \u00b7 SHIFT sprint';
-      else if (framesSurvived < 950) tip = 'Dodge rats, stoats and cats \u2014 press J to jump over them';
-      else {
+      if (framesSurvived < 300) {
+        tip = IS_TOUCH_DEVICE
+          ? '▲ ▼ change lanes. Stay in the green zone.'
+          : '↑ ↓ change lanes. Stay in the green zone.';
+      } else if (framesSurvived < 650) {
+        tip = IS_TOUCH_DEVICE
+          ? 'Use Burrow to hide and Burst for speed.'
+          : 'Space burrow · → burst · Shift sprint · J jump';
+      } else if (framesSurvived < 950) {
+        tip = 'Dodge rats, stoats and cats. Jump over them.';
+      } else {
         showFirstRunTips = false;
         try { localStorage.setItem('lizardrun_seen_tips', '1'); } catch (e) {}
       }
       if (tip) {
-        const boxW = Math.min(560 * scaleX, W * 0.9);
+        const boxW = Math.min(560 * scaleX, W * 0.92);
+        const boxH = Math.round(26 * scaleY);
+        const boxY = H - boxH - Math.round(10 * scaleY);
         p.noStroke();
-        p.fill(10, 14, 8, 195);
-        p.rect(W / 2 - boxW / 2, H - 34 * scaleY, boxW, 24 * scaleY, 6);
-        p.fill(235, 225, 170);
+        p.fill(10, 14, 8, 205);
+        p.rect(W / 2 - boxW / 2, boxY, boxW, boxH, 8);
+        p.fill(238, 232, 190);
         p.textAlign(p.CENTER, p.CENTER);
-        p.textSize(Math.max(9, Math.round(11 * fs)));
-        p.text(tip, W / 2, H - 22 * scaleY);
+        p.textSize(Math.max(9, Math.round(10.5 * scaleY)));
+        p.text(tip, W / 2, boxY + boxH / 2);
       }
     }
   }
