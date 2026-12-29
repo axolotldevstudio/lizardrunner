@@ -7,6 +7,18 @@ const LEADERBOARD_MODES = {
 
 let currentLeaderboardMode = LEADERBOARD_MODES.SINGLE_PLAYER;
 
+// Player names are plain text. Escape them before they go into HTML so a name
+// like <img onerror=...> is shown as text and never runs as code.
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[ch]));
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   const openBtn = document.getElementById('leaderboard-btn');
   const modal = document.getElementById('leaderboard');
@@ -42,8 +54,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const isMe = window.currentUser && r.username === window.currentUser.username;
         li.innerHTML = `
           <span class="lb-rank">${medals[i] || (i + 1)}</span>
-          <span class="lb-name${isMe ? ' lb-me' : ''}">${r.username}</span>
-          <span class="lb-score">${r.score}m</span>
+          <span class="lb-name${isMe ? ' lb-me' : ''}">${escapeHtml(r.username)}</span>
+          <span class="lb-score">${escapeHtml(r.score)}m</span>
         `;
         listEl.appendChild(li);
       });
@@ -74,9 +86,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const winRate = games ? (wins / games) * 100 : 0;
         li.innerHTML = `
           <span class="lb-rank">${medals[i] || (i + 1)}</span>
-          <span class="lb-name${isMe ? ' lb-me' : ''}">${r.username}</span>
-          <span class="lb-stat">${r.elo} ELO</span>
-          <span class="lb-stat">${r.rank || 'Bronze'}</span>
+          <span class="lb-name${isMe ? ' lb-me' : ''}">${escapeHtml(r.username)}</span>
+          <span class="lb-stat">${escapeHtml(r.elo)} ELO</span>
+          <span class="lb-stat">${escapeHtml(r.rank || 'Bronze')}</span>
           <span class="lb-stat">${wins}W</span>
           <span class="lb-stat">${games}G</span>
           <span class="lb-stat">${winRate.toFixed(0)}%</span>

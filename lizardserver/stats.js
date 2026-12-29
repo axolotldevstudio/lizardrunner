@@ -10,12 +10,25 @@ const { getRankForElo } = require('./elo');
  * @param {Array} players - Player objects from match
  * @param {Array} winnerIds - IDs of winning players
  */
+function sanitizeUsername(value) {
+  if (!value || typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes('@')) return null;
+  const cleaned = trimmed
+    .replace(/[^A-Za-z0-9_. -]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 20)
+    .trim();
+  return cleaned || null;
+}
+
 async function resolveUsername(uid) {
   const rtdb = firebase.getRtdb();
   if (!rtdb) return null;
   try {
     const snapshot = await rtdb.ref(`users/${uid}/username`).once('value');
-    return snapshot.exists() ? snapshot.val() : null;
+    return snapshot.exists() ? sanitizeUsername(snapshot.val()) : null;
   } catch (err) {
     console.warn('[STATS] Failed to resolve username for uid', uid, err.message);
     return null;
@@ -172,9 +185,9 @@ async function fetchMultiplayerLeaderboard(limit = 10) {
       const elo = Number(profile.elo || 1000);
       players.push({
         uid,
-        username: profile.username || `Player_${uid.slice(0, 6)}`,
+        username: sanitizeUsername(profile.username) || `Player_${uid.slice(0, 6)}`,
         elo,
-        rank: profile.rank || getRankForElo(elo),
+        rank: getRankForElo(elo),
         rankedWins: Number(profile.rankedWins || 0),
         rankedLosses: Number(profile.rankedLosses || 0),
         rankedGames,
@@ -199,5 +212,6 @@ module.exports = {
   submitMatchResults,
   updatePlayerStats,
   calculatePlacements,
-  fetchMultiplayerLeaderboard
+  fetchMultiplayerLeaderboard,
+  sanitizeUsername
 };

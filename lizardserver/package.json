@@ -4,7 +4,16 @@
   "description": "Authoritative WebSocket server for Lizard Run 1v1 PvP",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "jest",
+    "test:node": "node --test tests/matchmaking.queue.test.js tests/multiplayer.client.test.js"
+  },
+  "jest": {
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "/tests/matchmaking.queue.test.js$",
+      "/tests/multiplayer.client.test.js$"
+    ]
   },
   "engines": {
     "node": ">=18.0.0"

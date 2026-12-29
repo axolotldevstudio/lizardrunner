@@ -1,41 +1,69 @@
 {
   "rules": {
-    ".read": false,
-    ".write": false,
     "users": {
       "$uid": {
-        ".read": "auth != null && auth.uid == $uid",
-        ".write": "auth != null && auth.uid == $uid && !newData.hasChild('elo') && !newData.hasChild('rankedWins') && !newData.hasChild('rankedLosses') && !newData.hasChild('rankedGames')"
-      }
-    },
-    "usernames": {
-      "$username": {
-        ".read": true,
-        ".write": "auth != null"
-      }
-    },
-    "leaderboard": {
-      "$uid": {
-        ".read": true,
-        ".write": false
-      }
-    },
-    "rankedMatches": {
-      "$matchId": {
-        ".read": true,
-        ".write": false
-      }
-    },
-    "rankedHistory": {
-      "$matchId": {
-        "$uid": {
-          ".read": true,
-          ".write": false
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && newData.child('elo').val() === data.child('elo').val() && newData.child('rank').val() === data.child('rank').val() && newData.child('rankedWins').val() === data.child('rankedWins').val() && newData.child('rankedLosses').val() === data.child('rankedLosses').val() && newData.child('rankedGames').val() === data.child('rankedGames').val() && newData.child('lastRankedResultAt').val() === data.child('lastRankedResultAt').val() && newData.child('paidOwned').exists() === data.child('paidOwned').exists() && newData.child('paidOwned/p_pirate_skin').val() === data.child('paidOwned/p_pirate_skin').val() && newData.child('paidOwned/p_obsidian').val() === data.child('paidOwned/p_obsidian').val() && newData.child('paidOwned/p_aurora').val() === data.child('paidOwned/p_aurora').val() && newData.child('paidOwned/p_golden_tuatara').val() === data.child('paidOwned/p_golden_tuatara').val() && newData.child('paidOwned/p_galaxy').val() === data.child('paidOwned/p_galaxy').val() && newData.child('paidOwned/p_ancient_dragon').val() === data.child('paidOwned/p_ancient_dragon').val() && newData.child('paidOwned/p_wizard').val() === data.child('paidOwned/p_wizard').val() && newData.child('paidOwned/p_pirate_hat').val() === data.child('paidOwned/p_pirate_hat').val() && newData.child('paidOwned/p_diamondcrown').val() === data.child('paidOwned/p_diamondcrown').val() && newData.child('paidOwned/p_dragonhelm').val() === data.child('paidOwned/p_dragonhelm').val() && (!data.child('username').exists() || newData.child('username').val() === data.child('username').val()) && (!data.child('email').exists() || newData.child('email').val() === data.child('email').val()) && (!data.child('joinedAt').exists() || newData.child('joinedAt').val() === data.child('joinedAt').val()) && (!data.child('timezone').exists() || newData.child('timezone').val() === data.child('timezone').val()) && (!data.child('lastScoreSubmit').exists() || newData.child('lastScoreSubmit').val() === data.child('lastScoreSubmit').val())",
+
+        "username": {
+          ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 20 && newData.val().matches(/^[a-zA-Z0-9_\\-]+$/)"
+        },
+
+        "email": {
+          ".validate": "newData.isString() && newData.val().length <= 254"
+        },
+
+        "joinedAt": {
+          ".validate": "newData.isNumber() && newData.val() <= now + 300000"
+        },
+
+        "timezone": {
+          ".validate": "newData.isString() && newData.val().length <= 60"
+        },
+
+        "owned": {
+          ".validate": "newData.hasChildren(['classic','none']) && newData.child('classic').isBoolean() && newData.child('none').isBoolean()"
+        },
+
+        "equipped": {
+          ".validate": "newData.hasChildren(['skin','trail','hat','powerup']) && newData.child('skin').isString() && newData.child('trail').isString() && newData.child('hat').isString() && newData.child('powerup').isString()"
+        },
+
+        "scales": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+
+        "bestScore": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+
+        "lastScoreSubmit": {
+          ".validate": "newData.isNumber() && newData.val() <= now + 300000"
+        },
+
+        "$other": {
+          ".validate": false
         }
       }
     },
-    "multiplayer": {
+
+    "usernames": {
       ".read": true,
+
+      "$name": {
+        ".write": "auth != null && !data.exists() && auth.uid === newData.val()",
+        ".validate": "newData.isString() && $name.length >= 2 && $name.length <= 20 && $name.matches(/^[a-z0-9_\\-]+$/)"
+      }
+    },
+
+    "leaderboard": {
+      ".read": true,
+      ".write": false,
+      ".indexOn": ["score"]
+    },
+
+    "$other": {
+      ".read": false,
       ".write": false
     }
   }

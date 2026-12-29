@@ -12,6 +12,7 @@ const {
   MATCH_MAX_DURATION_MS,
   ATTACK_RANGE,
   MAX_ATTACK_COOLDOWN,
+  MAX_PREDATOR_DELAY,
   OBSTACLE_TRAVEL_TICKS,
   OBSTACLE_WARMUP_TICKS: OBSTACLE_WARMUP_TICKS_BASE,
   OBSTACLE_MAX_CONCURRENT: OBSTACLE_MAX_CONCURRENT_BASE,
@@ -161,6 +162,7 @@ class Match {
     if (!attacker.alive) return;
     const target = this.players.find((player) => player !== attacker && player.alive);
     if (!target) return;
+    if (target.inBurrow) return; // burrowing dodges pushes
     const laneDelta = Math.abs(target.lane - attacker.lane);
     if (laneDelta > 1) return;
 
@@ -180,6 +182,8 @@ class Match {
     const target = this.players.find((player) =>
       player !== attacker &&
       player.alive &&
+      !player.inBurrow &&        // burrowing dodges attacks
+      !(player.jumpActive > 0) && // jumping dodges attacks
       Math.abs(player.lane - attacker.lane) <= ATTACK_RANGE
     );
     if (!target) return;
@@ -196,13 +200,24 @@ class Match {
   }
 
   applyFlick(attacker) {
-    const target = this.players.find((player) => player !== attacker && player.alive);
+    const target = this.players.find((player) =>
+      player !== attacker &&
+      player.alive &&
+      Math.abs(player.lane - attacker.lane) <= ATTACK_RANGE
+    );
     if (!target) return;
-    target.predatorQueue.push({ from: attacker.id, timestamp: Date.now() });
+    // The predator takes MAX_PREDATOR_DELAY ticks to arrive, so the target
+    // gets a real window to dodge by burrowing or jumping.
+    target.predatorQueue.push({
+      from: attacker.id,
+      timestamp: Date.now(),
+      arriveFrame: this.frame + MAX_PREDATOR_DELAY
+    });
     this.io.to(this.id).emit('predator_incoming', {
       targetId: target.id,
       fromId: attacker.id,
-      lane: target.lane
+      lane: target.lane,
+      arriveInMs: MAX_PREDATOR_DELAY * TICK_MS
     });
   }
 
@@ -283,6 +298,7 @@ class Match {
         if (!player.alive || player.state !== 'alive') return;
         if (player.lane !== o.lane) return;
         if (player.inBurrow) return; // burrowing dodges ground hazards
+        if (player.jumpActive > 0) return; // jumping dodges ground hazards
 
         if (player.shieldHits > 0) {
           player.shieldHits -= 1;
@@ -338,8 +354,14 @@ class Match {
   resolvePredators() {
     this.players.forEach((player) => {
       if (!player.alive) return;
-      const incoming = player.predatorQueue.shift();
+      const incoming = player.predatorQueue[0];
       if (!incoming) return;
+      if (this.frame < (incoming.arriveFrame || 0)) return; // still on its way
+      player.predatorQueue.shift();
+      if (player.inBurrow || player.jumpActive > 0) {
+        this.io.to(this.id).emit('predator_dodged', { targetId: player.id, fromId: incoming.from });
+        return;
+      }
       player.alive = false;
       player.state = 'dead';
       player.deathReason = 'Caught by opponent predator';

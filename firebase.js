@@ -11,7 +11,7 @@ import {
   updateProfile
 } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js";
 import {
-  getDatabase, ref, get, set, query, orderByChild, limitToLast, update
+  getDatabase, ref, get, set, query, orderByChild, limitToLast, update, runTransaction
 } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js";
 
 const SCORE_FUNCTION_URL = 'https://us-central1-tuatara-5767d.cloudfunctions.net/submitScore';
@@ -115,6 +115,19 @@ window.fbSaveUserData = async function(data = {}) {
   await update(ref(db, `users/${uid}`), payload);
   console.log('[FB] fbSaveUserData complete', { uid, payload });
   return payload;
+};
+
+// Read the signed-in player's saved data, including paid items granted by the
+// server (paidOwned). Used by the store after a checkout redirect.
+window.fbLoadUserData = async function() {
+  if (!window.currentUser || !auth.currentUser) return null;
+  const snap = await get(ref(db, `users/${window.currentUser.uid}`));
+  const data = snap.val() || {};
+  const owned = new Set([
+    ...Object.keys(data.owned || {}),
+    ...Object.keys(data.paidOwned || {}),
+  ]);
+  return { owned: [...owned], data };
 };
 
 window.fbSaveScales = async function(scales) {
@@ -221,10 +234,19 @@ window.fbRegister = async function(email, password, username) {
     bestScore: 0,
     scales:    0,
     owned:     { classic: true, none: true },
-   equipped:  { skin: 'classic', trail: 'none', hat: 'classic', powerup: 'none' },
+    equipped:  { skin: 'classic', trail: 'none', hat: 'none', powerup: 'none' },
     timezone:  Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown',
   });
-  await set(ref(db, `usernames/${clean.toLowerCase()}`), uid);
+  // Claim the username with a transaction so two people cannot take the same
+  // name at the same time. The database rules also reject taking a name that
+  // belongs to another account.
+  const claim = await runTransaction(ref(db, `usernames/${clean.toLowerCase()}`), (current) => {
+    if (current === null) return uid;
+    return undefined; // abort: already taken
+  });
+  if (!claim.committed) {
+    throw new Error('Username already taken — pick another');
+  }
   console.log('[FB] fbRegister success', { uid, username: clean });
 
   // FIX: createUserWithEmailAndPassword can trigger onAuthStateChanged

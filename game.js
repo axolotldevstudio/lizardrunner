@@ -613,7 +613,8 @@ new p5(function(p) {
         return;
       }
       if (ev.key === 'Escape' || ev.key === 'p' || ev.key === 'P') {
-        if (multiplayerRunning) return; // don't allow pausing multiplayer
+        // Only pause a live single-player run (not multiplayer, menus or game over).
+        if (multiplayerRunning || !gameRunning) return;
         paused = !paused;
         if (pauseScreen) pauseScreen.classList.toggle('hidden', !paused);
         ev.preventDefault();
@@ -1672,6 +1673,7 @@ new p5(function(p) {
 
     // ── Single-player: client-computed score is fine here since there's
     // nothing else to game and the server isn't involved.
+    const prevBest = Math.max(window.currentUser?.bestScore || 0, window.LR?.best || 0);
     window.LR.scales += earnedThisRun;
     if (score > window.LR.best) window.LR.best = score;
     saveData();
@@ -1690,13 +1692,13 @@ new p5(function(p) {
     lbMsg.classList.add('hidden');
     if (window.fbSubmitScore && score > 0) {
       try {
-        const prevBest = Math.max(window.currentUser?.bestScore || 0, window.LR?.best || 0);
         const result = await window.fbSubmitScore(score);
         const serverBest = Number(result?.newBest ?? window.LR?.best ?? score);
         if (window.currentUser) {
           window.currentUser.bestScore = Math.max(window.currentUser.bestScore || 0, serverBest);
         }
-        if (serverBest > prevBest) {
+        // Only say "saved" when the server really accepted a new best (not for guests).
+        if (result && serverBest > prevBest) {
           lbMsg.textContent = '🏆 New leaderboard best saved!';
           lbMsg.classList.remove('hidden');
         }

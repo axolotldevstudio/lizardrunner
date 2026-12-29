@@ -7,7 +7,7 @@
 // =====================================================
 
 const SERVER_CONFIG = {
-  singapore: "https://lizardrunner.onrender.com",
+  singapore: "https://lizardrunnerserver.onrender.com",
   global:    "https://ip-172-31-25-40.tail12ef9e.ts.net"
 };
 

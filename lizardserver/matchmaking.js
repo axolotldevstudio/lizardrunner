@@ -1,5 +1,5 @@
 const Lobby = require('./lobby');
-const { MAX_PLAYERS_PER_MATCH, RANKED_MATCHMAKING_MAX_DIFFS } = require('./constants');
+const { MAX_PLAYERS_PER_MATCH, MAX_LOBBY_PLAYERS, MIN_PLAYERS_TO_START } = require('./constants');
 
 class Matchmaking {
   constructor(io, onLobbyReady) {
@@ -10,8 +10,15 @@ class Matchmaking {
   }
 
   getOpenLobby(mode = 'casual') {
-    const openLobbies = Array.from(this.lobbies.values()).filter((lobby) => lobby && lobby.mode === mode && lobby.status !== 'started');
-    const preferredLobby = openLobbies.find((lobby) => lobby.players.length < 2) || openLobbies[0] || null;
+    // Only join lobbies that are still waiting and not full. A lobby that is
+    // already counting down must not swallow new players (they would never match).
+    const openLobbies = Array.from(this.lobbies.values()).filter((lobby) =>
+      lobby &&
+      lobby.mode === mode &&
+      lobby.status === 'waiting' &&
+      lobby.players.length < MAX_LOBBY_PLAYERS
+    );
+    const preferredLobby = openLobbies.find((lobby) => lobby.players.length < MIN_PLAYERS_TO_START) || openLobbies[0] || null;
     if (!preferredLobby) {
       const lobby = new Lobby(this.io, (readyLobby, players) => {
         this.lobbies.delete(readyLobby.id);
@@ -53,6 +60,7 @@ class Matchmaking {
     const lobby = player.lobby;
     lobby.removePlayer(player);
     if (lobby.players.length === 0) {
+      lobby.stopRankedTimer?.();
       this.lobbies.delete(lobby.id);
       if (this.activeLobby === lobby) {
         this.activeLobby = null;

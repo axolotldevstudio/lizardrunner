@@ -8,7 +8,7 @@ const { initFirebase, getAdmin, getRtdb, isFirebaseReady } = require('./firebase
 const Player = require('./player');
 const Match = require('./game');
 const Matchmaking = require('./matchmaking');
-const { PLAYER_RECONNECT_MS, MAX_LOBBY_PLAYERS, LOBBY_COUNTDOWN_MS, MIN_PLAYERS_TO_START, MAX_PLAYERS_PER_MATCH } = require('./constants');
+const { PLAYER_RECONNECT_MS, MAX_LOBBY_PLAYERS, LOBBY_COUNTDOWN_MS, MIN_PLAYERS_TO_START, MAX_PLAYERS_PER_MATCH, MAX_SINGLEPLAYER_SCORE } = require('./constants');
 const { fetchMultiplayerLeaderboard } = require('./stats');
 const { applyRankedMatchResult } = require('./elo');
 const os = require('os');
@@ -18,7 +18,15 @@ function normalizePublicUsername(value) {
   const trimmed = value.trim();
   if (!trimmed) return null;
   if (trimmed.includes('@')) return null;
-  return trimmed;
+  // Keep public names plain text: letters, numbers, spaces and _ - . only.
+  // This strips HTML and other markup so names cannot inject into pages.
+  const cleaned = trimmed
+    .replace(/[^A-Za-z0-9_. -]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 20)
+    .trim();
+  return cleaned || null;
 }
 
 function createServerInstance(port = process.env.PORT || 3001) {
@@ -158,6 +166,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
     }
     const idToken = typeof auth.idToken === 'string' ? auth.idToken : null;
     let firebaseUid = null;
+    let isGuest = false;
     const adminClient = getAdmin();
 
     if (idToken) {
@@ -180,6 +189,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
 
     if (!firebaseUid) {
       firebaseUid = socket.id;
+      isGuest = true;
     }
 
     // Resolve a public username for the player from RTDB or a safe auth displayName fallback.
@@ -213,6 +223,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
       player.displayName = displayName || player.displayName || 'Player';
       player.attachSocket(socket);
     }
+    player.isGuest = isGuest;
 
     if (player.match) {
       socket.join(player.match.id);
@@ -319,7 +330,8 @@ function createServerInstance(port = process.env.PORT || 3001) {
   app.post('/score/singleplayer', async (req, res) => {
     try {
       const { score, idToken, uid, username } = req.body || {};
-      const scoreValue = Number(score);
+      const rawScore = Number(score);
+      const scoreValue = Number.isFinite(rawScore) ? Math.floor(rawScore) : NaN;
       const adminClient = getAdmin();
       const rtdb = getRtdb();
 
@@ -329,6 +341,10 @@ function createServerInstance(port = process.env.PORT || 3001) {
 
       if (!idToken || !uid || !Number.isFinite(scoreValue) || scoreValue <= 0) {
         return res.status(400).json({ error: 'Missing scoring payload' });
+      }
+
+      if (scoreValue > MAX_SINGLEPLAYER_SCORE) {
+        return res.status(400).json({ error: 'Score is not plausible' });
       }
 
       const decoded = await adminClient.auth().verifyIdToken(idToken);
@@ -380,15 +396,48 @@ function createServerInstance(port = process.env.PORT || 3001) {
     socket.emit('connected', { playerId: player.id, firebaseUid: player.firebaseUid, socketId: player.socketId, username: player.displayName });
     socket.emit('lobby_update', getLobbyPayload(player));
 
-    socket.on('find_match', (payload = {}) => {
-      const mode = payload?.mode === 'ranked' ? 'ranked' : 'casual';
-      player.preferredMatchMode = mode;
-      matchmaking.joinQueue(player, mode);
-      if (player.lobby) {
-        socket.emit('lobby_update', getLobbyPayload(player));
-        if (['waiting', 'starting'].includes(player.lobby.status)) {
-          socket.emit('waiting');
+    socket.on('find_match', async (payload = {}) => {
+      try {
+        // Each search gets a token. A cancel (or a newer search) changes the
+        // token, so this async search stops instead of queueing afterwards.
+        const searchToken = (player.searchToken || 0) + 1;
+        player.searchToken = searchToken;
+        let mode = payload?.mode === 'ranked' ? 'ranked' : 'casual';
+        if (mode === 'ranked') {
+          if (player.isGuest) {
+            // Ranked needs a real account. Guests get a new id every session,
+            // so they would flood the Elo leaderboard with throwaway profiles.
+            mode = 'casual';
+            socket.emit('ranked_requires_login');
+          } else {
+            // Load current Elo so ranked matchmaking can check the Elo spread.
+            let elo = 1000;
+            try {
+              const rtdb = getRtdb();
+              if (rtdb) {
+                const snap = await rtdb.ref(`users/${player.firebaseUid}/elo`).once('value');
+                elo = Number(snap.val() || 1000) || 1000;
+              }
+            } catch (err) {
+              console.warn('[SERVER] Failed to load Elo for ranked matchmaking:', err && err.message ? err.message : err);
+            }
+            // The socket may have closed, the player may have cancelled, or a
+            // newer search may have started while we waited.
+            if (!socket.connected || player.socket !== socket || player.searchToken !== searchToken) return;
+            player.elo = elo;
+          }
         }
+        if (player.searchToken !== searchToken) return;
+        player.preferredMatchMode = mode;
+        matchmaking.joinQueue(player, mode);
+        if (player.lobby) {
+          socket.emit('lobby_update', getLobbyPayload(player));
+          if (['waiting', 'starting'].includes(player.lobby.status)) {
+            socket.emit('waiting');
+          }
+        }
+      } catch (err) {
+        console.warn('[SERVER] find_match failed:', err && err.message ? err.message : err);
       }
     });
 
@@ -397,6 +446,8 @@ function createServerInstance(port = process.env.PORT || 3001) {
     });
 
     socket.on('cancel_find', () => {
+      // Invalidate any ranked search still waiting on its Elo read.
+      player.searchToken = (player.searchToken || 0) + 1;
       matchmaking.leaveQueue(player);
     });
 
@@ -438,7 +489,14 @@ function createServerInstance(port = process.env.PORT || 3001) {
     });
 
     socket.on('disconnect', () => {
-      console.log('disconnected:', player.id);
+      console.log('disconnected:', player.id, 'socketId=', socket.id);
+      // If this player already reconnected (or opened another tab) with a newer
+      // socket, ignore the old socket's disconnect. Otherwise we would detach
+      // the live socket and later mark a still-connected player as dead.
+      if (player.socket && player.socketId !== socket.id) {
+        console.log('[SERVER] Ignoring disconnect from replaced socket', socket.id);
+        return;
+      }
       if (player.lobby) {
         matchmaking.leaveQueue(player);
       }
@@ -456,7 +514,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
               currentMatch.broadcastState();
               currentMatch.checkGameEnd();
             }
-            removePlayerMappings(player);
+            if (playersByFirebaseUid.get(player.firebaseUid) === player) removePlayerMappings(player);
           }
           timers.delete(player.disconnectTimer);
         }, reconnectTimeoutMs));

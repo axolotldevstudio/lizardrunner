@@ -186,6 +186,14 @@ async function connectMultiplayer() {
     }
   });
 
+  // The server only allows ranked for signed-in players. It tells us when a
+  // guest asked for ranked, and puts them in the casual queue instead.
+  socket.on('ranked_requires_login', () => {
+    setMode('casual');
+    setStatus('Ranked needs an account. Searching casual instead.', 'error');
+    logMultiplayer('Ranked needs an account — searching casual instead');
+  });
+
   socket.on('lobby_update', (payload) => {
     if (!payload) return;
     const countdown = payload.countdownMs != null ? ` | ${Math.ceil(payload.countdownMs / 1000)}s left` : '';
@@ -280,6 +288,11 @@ function findMatch() {
   if (!socket || (!connected && !socket.connected)) {
     setStatus('Not connected', 'error');
     return;
+  }
+  if (selectedMode === 'ranked' && !window.currentUser) {
+    setMode('casual');
+    setStatus('Sign in to play ranked. Searching casual instead.', 'error');
+    logMultiplayer('Ranked needs an account — switched to casual');
   }
   socket.emit('find_match', { mode: selectedMode });
 }

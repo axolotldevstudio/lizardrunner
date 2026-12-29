@@ -130,9 +130,12 @@ function loadData() {
     scales:   parseInt(localStorage.getItem('lizardrun_scales')   || '0'),
     best:     parseInt(localStorage.getItem('lizardrun_best')      || '0'),
     owned:    new Set(JSON.parse(localStorage.getItem('lizardrun_owned') || '["classic","none"]')),
-    equipped: JSON.parse(localStorage.getItem('lizardrun_equipped') || JSON.stringify({
-      skin: 'classic', trail: 'none', hat: 'none', powerup: 'none'
-    }))
+    // Fill any missing slot with the free default, so old saved data and the
+    // database rules always see all four equipped keys.
+    equipped: {
+      skin: 'classic', trail: 'none', hat: 'none', powerup: 'none',
+      ...JSON.parse(localStorage.getItem('lizardrun_equipped') || '{}')
+    }
   };
   // Always own free items
   ['classic','none'].forEach(id => window.LR.owned.add(id));
@@ -324,7 +327,7 @@ function buyItem(tab, item) {
 // Checkout session server-side, and returns { url }.
 async function buyPremiumItem(item) {
   if (!window.fbCreateCheckoutSession) {
-    alert('Sign in required to buy premium items.');
+    alert('Premium items are not on sale yet.');
     return;
   }
   const btn = document.querySelector('.store-action');

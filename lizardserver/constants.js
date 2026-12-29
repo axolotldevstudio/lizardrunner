@@ -32,6 +32,12 @@ const ENERGY_REGEN_RATE = 0.6;
 const SPRINT_ENERGY_DRAIN = 1.2;
 const SPRINT_TEMP_RATE = 0.02;
 const PUSH_ENERGY_COST = 10;
+// How many ticks a jump protects a player from hazards and attacks.
+// Matches the ~0.33s jump visual on the client, so a held jump is not a free shield.
+const JUMP_DODGE_TICKS = 20;
+// Largest single-player score the server will accept for the leaderboard.
+// 10,000m needs about 16 minutes of clean survival (top real scores are ~1,500).
+const MAX_SINGLEPLAYER_SCORE = Number(process.env.MAX_SINGLEPLAYER_SCORE) || 10000;
 
 // ── Ranked ELO configuration ─────────────────────────────────────
 const INITIAL_ELO = 1000;
@@ -45,6 +51,9 @@ const ELO_RANK_THRESHOLDS = [
   { min: 800, rank: 'Silver' },
   { min: 0, rank: 'Bronze' },
 ];
+// After this long in the ranked queue, any Elo gap is accepted so a mismatched
+// pair never waits forever.
+const RANKED_MAX_WAIT_SECONDS = Number(process.env.RANKED_MAX_WAIT_SECONDS) || 30;
 const RANKED_MATCHMAKING_MAX_DIFFS = [
   { maxSeconds: 10, maxDiff: Number(process.env.ELO_MATCHMAKING_MAX_DIFF_0_10) || 100 },
   { maxSeconds: 20, maxDiff: Number(process.env.ELO_MATCHMAKING_MAX_DIFF_10_20) || 200 },
@@ -90,10 +99,13 @@ module.exports = {
   SPRINT_ENERGY_DRAIN,
   SPRINT_TEMP_RATE,
   PUSH_ENERGY_COST,
+  JUMP_DODGE_TICKS,
+  MAX_SINGLEPLAYER_SCORE,
   INITIAL_ELO,
   ELO_K_VALUE,
   ELO_RANK_THRESHOLDS,
   RANKED_MATCHMAKING_MAX_DIFFS,
+  RANKED_MAX_WAIT_SECONDS,
   MAX_PREDATOR_DELAY,
   OBSTACLE_TRAVEL_TICKS,
   OBSTACLE_WARMUP_TICKS,

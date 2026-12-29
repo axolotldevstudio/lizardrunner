@@ -17,7 +17,8 @@ const {
   ENERGY_REGEN_RATE,
   SPRINT_ENERGY_DRAIN,
   SPRINT_TEMP_RATE,
-  PUSH_ENERGY_COST
+  PUSH_ENERGY_COST,
+  JUMP_DODGE_TICKS
 } = require('./constants');
 
 function clamp(value, min, max) {
@@ -31,6 +32,8 @@ class Player {
     this.socketId = socket?.id || null;
     this.id = firebaseUid ? firebaseUid : `guest_${socket?.id || Math.random().toString(36).slice(2, 8)}`;
     this.displayName = displayName || null;
+    this.isGuest = false;
+    this.elo = 1000;
     this.resetForMatch();
     this.disconnectTimer = null;
     this.lastSeen = Date.now();
@@ -70,6 +73,7 @@ class Player {
     this.burstCooldown = 0;
     this.jumpCooldown = 0;
     this.jumpTimer = 0;
+    this.jumpActive = 0;
     this.attackCooldown = 0;
     this.flickCooldown = 0;
     this.pushCooldown = 0;
@@ -190,6 +194,7 @@ class Player {
       case 'jump': {
         if (this.jumpCooldown > 0) return;
         this.jumpTimer = MAX_JUMP_COOLDOWN;
+        this.jumpActive = JUMP_DODGE_TICKS;
         this.jumpCooldown = MAX_JUMP_COOLDOWN;
         break;
       }
@@ -266,6 +271,9 @@ class Player {
 
     if (this.jumpTimer > 0) {
       this.jumpTimer -= 1;
+    }
+    if (this.jumpActive > 0) {
+      this.jumpActive -= 1;
     }
 
     if (!this.inBurrow) {
