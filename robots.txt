@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /enbedgame/
+Disallow: /lizardserver/
+Disallow: /functions/
+Disallow: /scripts/
+Disallow: /newgrounds/
+Disallow: /database.rules.json
+Disallow: /firebase.json
+
+Sitemap: https://lizardrunner.xyz/sitemap.xml

@@ -5,6 +5,11 @@ const CONFIG = (() => {
   // Treat file:// as local dev too so opening index.html directly still connects to local server
   const isLocalhost = window.location.protocol === 'file:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 
+  // Offline build (for example the Newgrounds zip): set window.LR_NG before
+  // this script, or add ?offline to the URL. Online features are turned off so
+  // the game makes no third-party calls.
+  const OFFLINE = !!window.LR_NG || new URLSearchParams(window.location.search).has('offline');
+
   // Production backend URL - update this when deploying to production
   const PRODUCTION_BACKEND_URL = 'https://lizardrunnerserver.onrender.com';
 
@@ -31,9 +36,10 @@ const CONFIG = (() => {
     IS_DEV: isLocalhost,
     
     // Feature flags
-    ENABLE_MULTIPLAYER: true,
-    ENABLE_LEADERBOARDS: true,
+    ENABLE_MULTIPLAYER: !OFFLINE,
+    ENABLE_LEADERBOARDS: !OFFLINE,
     ENABLE_STORE: true,
+    OFFLINE_MODE: OFFLINE,
     
     // Gameplay constants
     MAX_LOBBY_PLAYERS: 10,

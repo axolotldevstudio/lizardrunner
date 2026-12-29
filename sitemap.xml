@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://lizardrunner.xyz/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
+  <url><loc>https://lizardrunner.xyz/how-to-play.html</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://lizardrunner.xyz/tips.html</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://lizardrunner.xyz/about.html</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>
+  <url><loc>https://lizardrunner.xyz/privacy.html</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
+  <url><loc>https://lizardrunner.xyz/contact.html</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
+  <url><loc>https://lizardrunner.xyz/blog/free-browser-games-no-download.html</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+  <url><loc>https://lizardrunner.xyz/blog/best-browser-multiplayer-games.html</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+</urlset>

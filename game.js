@@ -26,6 +26,95 @@ const IS_TOUCH_DEVICE = (() => {
 })();
 if (IS_TOUCH_DEVICE) document.body.classList.add('touch-device');
 
+// ── Daily challenge + daily missions helpers ─────────────────────────
+const DAILY_KEY = 'lizardrun_daily';
+const MISSIONS_KEY = 'lizardrun_missions';
+
+function getLocalDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getYesterdayKey() {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return getLocalDateKey(d);
+}
+
+// Small seeded random generator. The daily challenge uses it so every player
+// gets the same zones and hazards on the same day.
+function seededRandom(seedText) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seedText.length; i++) {
+    h ^= seedText.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  let state = h || 1;
+  return function () {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function readStored(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function writeStored(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+}
+
+const DAILY_MISSIONS = [
+  { id: 'distance', label: 'Run 300m', target: 300, reward: 15, unit: 'm' },
+  { id: 'dodges', label: 'Dodge 15 hazards', target: 15, reward: 20, unit: '' },
+  { id: 'green', label: 'Stay in green zone 30s', target: 30, reward: 25, unit: 's' },
+];
+
+function loadMissionState() {
+  const today = getLocalDateKey();
+  const saved = readStored(MISSIONS_KEY, null);
+  if (!saved || saved.date !== today) {
+    return { date: today, distance: 0, dodges: 0, green: 0, rewarded: [] };
+  }
+  return {
+    date: today,
+    distance: Number(saved.distance) || 0,
+    dodges: Number(saved.dodges) || 0,
+    green: Number(saved.green) || 0,
+    rewarded: Array.isArray(saved.rewarded) ? saved.rewarded : [],
+  };
+}
+
+function refreshDailyUI() {
+  const dailyEl = document.getElementById('daily-info');
+  const missionEl = document.getElementById('mission-info');
+  const today = getLocalDateKey();
+  const daily = readStored(DAILY_KEY, null);
+  if (dailyEl) {
+    if (daily && daily.date === today) {
+      dailyEl.textContent = `\ud83d\udcc5 Today's daily best: ${Number(daily.best) || 0}m \u00b7 Streak: ${Number(daily.streak) || 0} day(s)`;
+    } else {
+      dailyEl.textContent = '\ud83d\udcc5 A new daily run is ready \u2014 same run for everyone today';
+    }
+  }
+  if (missionEl) {
+    const ms = loadMissionState();
+    const parts = DAILY_MISSIONS.map((m) => {
+      const value = Math.floor(Math.min(m.target, ms[m.id] || 0));
+      const done = ms.rewarded.includes(m.id) || (ms[m.id] || 0) >= m.target;
+      return `${m.label} ${done ? '\u2713' : `${value}/${m.target}${m.unit}`}`;
+    });
+    missionEl.textContent = 'Missions: ' + parts.join(' \u00b7 ');
+  }
+}
+
 let gameRunning = false;
 let multiplayerMode = false;
 let multiplayerRunning = false;
@@ -175,6 +264,17 @@ new p5(function(p) {
   let rotateOverlayEl = null;
   let gameCanvas = null;
   let pausedByOrientation = false;
+  let bonusPoints = 0;
+  let dodgesThisRun = 0;
+  let greenFrames = 0;
+  let dailyMode = false;
+  let dailyRng = Math.random;
+  let showFirstRunTips = false;
+
+  // Random 0..1. Uses the seeded generator in the daily challenge.
+  function rand() {
+    return dailyMode ? dailyRng() : p.random();
+  }
 
   function resize() {
     const vw = p.windowWidth;
@@ -607,6 +707,14 @@ new p5(function(p) {
 
     // Toggle pause with Escape or P (single-player only)
     window.addEventListener('keydown', (ev) => {
+      // Quick restart from the result screen (not while typing).
+      if (!gameRunning && gameoverScreen && !gameoverScreen.classList.contains('hidden') &&
+          (ev.key === 'Enter' || ev.key === 'r' || ev.key === 'R') &&
+          !(ev.target && /INPUT|TEXTAREA/.test(ev.target.tagName))) {
+        ev.preventDefault();
+        startGame(false);
+        return;
+      }
       if (ev.key === 'F3') {
         ev.preventDefault();
         togglePerfDebugOverlay();
@@ -620,6 +728,9 @@ new p5(function(p) {
         ev.preventDefault();
       }
     });
+
+    document.getElementById('daily-btn')?.addEventListener('click', () => startGame(false, { daily: true }));
+    refreshDailyUI();
 
     bindMobileControls();
     window.addEventListener('orientationchange', () => {
@@ -667,6 +778,7 @@ new p5(function(p) {
       if (nextLane !== tuatara.lane) {
         tuatara.lane = nextLane;
         tuatara.targetY = laneY(nextLane);
+        window.LRAudio?.play('lane');
       }
       return;
     }
@@ -808,8 +920,10 @@ new p5(function(p) {
     return LANE_TOP + lane * LANE_H + LANE_H / 2 - th / 2;
   }
 
-  function startGame(isMultiplayer = false) {
-    console.log('[GAME] startGame', { equipped: window.LR.equipped, multiplayer: isMultiplayer });
+  function startGame(isMultiplayer = false, opts = {}) {
+    console.log('[GAME] startGame', { equipped: window.LR.equipped, multiplayer: isMultiplayer, daily: !!opts.daily });
+    dailyMode = !isMultiplayer && !!opts.daily;
+    dailyRng = dailyMode ? seededRandom('lizardrun-daily-' + getLocalDateKey()) : Math.random;
     requestMobileLandscape();
     startScreen.classList.add('hidden');
     gameoverScreen.classList.add('hidden');
@@ -851,6 +965,14 @@ new p5(function(p) {
     energy        = ENERGY_START;
     speed         = 2.5 * scaleX;
     framesSurvived = 0;
+    bonusPoints    = 0;
+    dodgesThisRun  = 0;
+    greenFrames    = 0;
+    try {
+      showFirstRunTips = !isMultiplayer && localStorage.getItem('lizardrun_seen_tips') !== '1';
+    } catch (e) {
+      showFirstRunTips = false;
+    }
     shieldActive   = tuatara.shieldHits > 0;
     gameRunning    = true;
 
@@ -998,7 +1120,7 @@ new p5(function(p) {
     }
 
     framesSurvived++;
-    score = Math.floor(framesSurvived / 60 * 10);
+    score = Math.floor(framesSurvived / 60 * 10) + bonusPoints;
 
     const hoarder = window.LR.equipped.powerup === 'hoarder';
     earnedThisRun = Math.floor(score / 10) * (hoarder ? 2 : 1);
@@ -1018,18 +1140,22 @@ new p5(function(p) {
 
   // ── Update ───────────────────────────────────────────────────────
   function update() {
-    const eq = window.LR.equipped;
+    // Perks are single-player only. The server does not apply them, so use a
+    // neutral loadout in multiplayer to keep local prediction in step.
+    const eq = multiplayerRunning ? { powerup: 'none' } : window.LR.equipped;
 
     if (!multiplayerRunning && !tuatara.inBurrow) {
       if ((keys['ArrowUp'] || keys['w']) && tuatara.lane > 0) {
         tuatara.lane--;
         tuatara.targetY = laneY(tuatara.lane);
         keys['ArrowUp'] = keys['w'] = false;
+        window.LRAudio?.play('lane');
       }
       if ((keys['ArrowDown'] || keys['s']) && tuatara.lane < LANE_COUNT - 1) {
         tuatara.lane++;
         tuatara.targetY = laneY(tuatara.lane);
         keys['ArrowDown'] = keys['s'] = false;
+        window.LRAudio?.play('lane');
       }
     }
 
@@ -1056,6 +1182,7 @@ new p5(function(p) {
       tuatara.burrowTimer    = dur;
       tuatara.burrowCooldown = cd;
       keys[' ']              = false;
+      window.LRAudio?.play('burrow');
     }
     if (tuatara.inBurrow) {
       tuatara.burrowTimer--;
@@ -1074,6 +1201,7 @@ new p5(function(p) {
       tuatara.burstCooldown = burstCD;
       temp += cometBurst ? 1.8 : 1.4;
       keys['ArrowRight'] = false;
+      window.LRAudio?.play('burst');
     }
 
     if (keys['Shift'] && tuatara.energy > 0 && !tuatara.inBurrow) {
@@ -1091,9 +1219,10 @@ new p5(function(p) {
     // Local single-player jump handling
     if (tuatara.jumpCooldown > 0) tuatara.jumpCooldown--;
     if (keys['j'] && tuatara.jumpCooldown === 0 && !tuatara.inBurrow) {
-      tuatara.jumpTimer = 20; // frames
+      tuatara.jumpTimer = 20; // frames (also dodges ground hazards)
       tuatara.jumpCooldown = 60;
       keys['j'] = false;
+      window.LRAudio?.play('jump');
     }
     if (tuatara.jumpTimer > 0) {
       // Create a vertical offset for rendering (handled in drawLizard)
@@ -1115,7 +1244,7 @@ new p5(function(p) {
       const obsOnScreen = obstacles.filter(o => o.x > W - 20).length;
       let spawnChance = p.map(framesSurvived, 60, 2200, 0.018, 0.05);
       if (eq.powerup === 'luckycharm') spawnChance *= 0.7;
-      if (obsOnScreen < 3 && framesSurvived > 60 && p.random() < spawnChance) {
+      if (obsOnScreen < 3 && framesSurvived > 60 && rand() < spawnChance) {
         spawnObstacle();
       }
     }
@@ -1144,6 +1273,11 @@ new p5(function(p) {
     temp = p.constrain(temp, TEMP_MIN, TEMP_MAX);
 
     if (!multiplayerRunning) {
+      // Green-zone bonus: +2 points for every second spent in the safe zone.
+      if (temp >= TEMP_SAFE_LO && temp <= TEMP_SAFE_HI && !tuatara.inBurrow) {
+        greenFrames++;
+        if (greenFrames % 60 === 0) bonusPoints += 2;
+      }
       const trailItem = window.LR.equipped.trail;
       const trailData = STORE_ITEMS.trails.find(t => t.id === trailItem);
       if (trailData?.col && framesSurvived % 3 === 0 && !tuatara.inBurrow) {
@@ -1167,9 +1301,27 @@ new p5(function(p) {
 
     if (tuatara.shieldFlash > 0) tuatara.shieldFlash--;
 
+    if (!multiplayerRunning) {
+      // Near-miss bonus: the hazard passed the lizard in the same or next lane
+      // (so the lizard dodged it by moving, jumping or burrowing out of the way).
+      for (const o of obstacles) {
+        if (!o.passed && o.x + o.w < tuatara.x) {
+          o.passed = true;
+          const oMid = (o.yTop + o.yBot) / 2;
+          const lizMid = tuatara.y + tuatara.h / 2;
+          if (Math.abs(oMid - lizMid) <= LANE_H * 1.5) {
+            dodgesThisRun++;
+            bonusPoints += 5;
+            window.LRAudio?.play('bonus');
+          }
+        }
+      }
+    }
+
     if (!tuatara.inBurrow && !multiplayerRunning) {
       for (let i = obstacles.length - 1; i >= 0; i--) {
         const o   = obstacles[i];
+        if (tuatara.jumpTimer > 0) continue; // a jump clears ground hazards
         const pad = 4 * sc;
         const hit = tuatara.x + tuatara.w - pad > o.x + pad &&
                     tuatara.x + pad < o.x + o.w - pad &&
@@ -1180,6 +1332,7 @@ new p5(function(p) {
             tuatara.shieldHits--;
             tuatara.shieldFlash = 40;
             shieldActive = tuatara.shieldHits > 0;
+            window.LRAudio?.play('hit');
             obstacles.splice(i, 1);
           } else {
             const labels = { rat: 'A rat', stoat: 'A stoat', cat: 'A cat' };
@@ -1200,13 +1353,13 @@ new p5(function(p) {
   // ── Spawn ─────────────────────────────────────────────────────────
   function spawnZone(startX) {
     const types = ['shade','shade','sun','dappled','deepshade'];
-    const type  = p.random(types);
-    const laneA = Math.floor(p.random(0, LANE_COUNT));
-    const laneB = Math.min(laneA + Math.floor(p.random(1, 3)), LANE_COUNT - 1);
+    const type  = types[Math.floor(rand() * types.length) % types.length];
+    const laneA = Math.floor(rand() * LANE_COUNT);
+    const laneB = Math.min(laneA + 1 + Math.floor(rand() * 2), LANE_COUNT - 1);
     const rates = { sun: 0.075, dappled: 0.022, shade: -0.028, deepshade: -0.055 };
     zones.push({
       type, x: startX,
-      w: p.random(110, 260) * scaleX,
+      w: (110 + rand() * 150) * scaleX,
       yTop: LANE_TOP + laneA * LANE_H,
       yBot: LANE_TOP + (laneB + 1) * LANE_H,
       heatRate: rates[type]
@@ -1214,10 +1367,11 @@ new p5(function(p) {
   }
 
   function spawnObstacle() {
-    const lane  = Math.floor(p.random(0, LANE_COUNT));
-    const type  = framesSurvived > 900
-      ? p.random(['rat','rat','rat','rat','stoat','cat'])
-      : p.random(['rat','rat','rat','rat','stoat']);
+    const lane  = Math.floor(rand() * LANE_COUNT);
+    const typeRoll = rand();
+    const type  = typeRoll < 0.667 ? 'rat'
+      : typeRoll < 0.833 ? 'stoat'
+      : (framesSurvived > 900 ? 'cat' : 'rat');
     const ow    = Math.round(36 * sc);
     obstacles.push({
       type, x: W + 20, w: ow,
@@ -1621,6 +1775,28 @@ new p5(function(p) {
         p.text(pitem.icon+' '+pitem.name, bx, Math.round(50*scaleY));
       }
     }
+
+    // First-run tips (single-player only, shown once on a new browser).
+    if (showFirstRunTips && !multiplayerRunning) {
+      let tip = '';
+      if (framesSurvived < 300) tip = '\u2191 \u2193 change lane \u2014 keep TEMP in the green zone';
+      else if (framesSurvived < 650) tip = 'SPACE burrow \u00b7 \u2192 burst (burns heat) \u00b7 SHIFT sprint';
+      else if (framesSurvived < 950) tip = 'Dodge rats, stoats and cats \u2014 press J to jump over them';
+      else {
+        showFirstRunTips = false;
+        try { localStorage.setItem('lizardrun_seen_tips', '1'); } catch (e) {}
+      }
+      if (tip) {
+        const boxW = Math.min(560 * scaleX, W * 0.9);
+        p.noStroke();
+        p.fill(10, 14, 8, 195);
+        p.rect(W / 2 - boxW / 2, H - 34 * scaleY, boxW, 24 * scaleY, 6);
+        p.fill(235, 225, 170);
+        p.textAlign(p.CENTER, p.CENTER);
+        p.textSize(Math.max(9, Math.round(11 * fs)));
+        p.text(tip, W / 2, H - 22 * scaleY);
+      }
+    }
   }
 
   // ── Death ─────────────────────────────────────────────────────────
@@ -1642,6 +1818,7 @@ new p5(function(p) {
     console.log('[GAME] triggerDeath', { title, reason, score, earnedThisRun, multiplayerMode });
     gameRunning = false;
     setMobileControlsVisible(false);
+    window.LRAudio?.play(String(title || '').includes('Victory') ? 'best' : 'death');
 
     // ── Multiplayer: server is authoritative. Stats/leaderboard were already
     // recorded server-side (stats.js). Never touch single-player scales or
@@ -1654,6 +1831,7 @@ new p5(function(p) {
 
       document.getElementById('go-title').textContent  = title;
       document.getElementById('go-reason').textContent = reason;
+      window.__lrLastScore = me ? Math.floor(me.score || 0) : score;
       document.getElementById('go-score').textContent  = (me ? Math.floor(me.score || 0) : score) + 'm';
       document.getElementById('go-earned').textContent = `${(me?.kills) || 0} kills`;
       document.getElementById('go-best').textContent   = opponent
@@ -1662,6 +1840,7 @@ new p5(function(p) {
       document.getElementById('go-icon').textContent   = title.includes('Victory') ? '🏆' : '💀';
 
       document.getElementById('go-lb-msg').classList.add('hidden');
+      document.getElementById('go-daily-msg')?.classList.add('hidden');
       gameoverScreen.classList.remove('hidden');
 
       document.getElementById('go-store-btn').onclick = () => {
@@ -1674,14 +1853,50 @@ new p5(function(p) {
     // ── Single-player: client-computed score is fine here since there's
     // nothing else to game and the server isn't involved.
     const prevBest = Math.max(window.currentUser?.bestScore || 0, window.LR?.best || 0);
-    window.LR.scales += earnedThisRun;
+
+    // Daily challenge record + daily missions (bonus scales).
+    let bonusScales = 0;
+    const extraLines = [];
+    try {
+      if (dailyMode) {
+        const today = getLocalDateKey();
+        const saved = readStored(DAILY_KEY, null);
+        let streak = 1;
+        let best = score;
+        if (saved && saved.date === today) {
+          streak = Math.max(1, Number(saved.streak) || 1);
+          best = Math.max(Number(saved.best) || 0, score);
+        } else if (saved && saved.date === getYesterdayKey()) {
+          streak = (Number(saved.streak) || 0) + 1;
+        }
+        writeStored(DAILY_KEY, { date: today, best, streak });
+        extraLines.push(`📅 Daily best: ${best}m · streak ${streak} day(s)`);
+      }
+      const ms = loadMissionState();
+      ms.distance = Math.max(ms.distance, score);
+      ms.dodges += dodgesThisRun;
+      ms.green += greenFrames / 60;
+      DAILY_MISSIONS.forEach((m) => {
+        if (!ms.rewarded.includes(m.id) && (ms[m.id] || 0) >= m.target) {
+          ms.rewarded.push(m.id);
+          bonusScales += m.reward;
+          extraLines.push(`✅ Mission done: ${m.label} (+${m.reward} 🦎)`);
+        }
+      });
+      writeStored(MISSIONS_KEY, ms);
+    } catch (e) {}
+
+    const totalEarned = earnedThisRun + bonusScales;
+    window.LR.scales += totalEarned;
     if (score > window.LR.best) window.LR.best = score;
     saveData();
+    if (score > prevBest) window.LRAudio?.play('best');
 
     document.getElementById('go-title').textContent  = title;
     document.getElementById('go-reason').textContent = reason;
+    window.__lrLastScore = score;
     document.getElementById('go-score').textContent  = score + 'm';
-    document.getElementById('go-earned').textContent = '+' + earnedThisRun + ' 🦎';
+    document.getElementById('go-earned').textContent = '+' + totalEarned + ' 🦎';
     document.getElementById('go-best').textContent   = window.LR.best + 'm';
     document.getElementById('go-icon').textContent   =
       title.includes('Hot') ? '🔥' : title.includes('Cold') ? '🧊' : '🐀';
@@ -1706,6 +1921,17 @@ new p5(function(p) {
         console.error('Score submit failed:', e);
       }
     }
+
+    const dailyMsg = document.getElementById('go-daily-msg');
+    if (dailyMsg) {
+      if (extraLines.length) {
+        dailyMsg.textContent = extraLines.join(' \u00b7 ');
+        dailyMsg.classList.remove('hidden');
+      } else {
+        dailyMsg.classList.add('hidden');
+      }
+    }
+    refreshDailyUI();
 
     gameoverScreen.classList.remove('hidden');
 

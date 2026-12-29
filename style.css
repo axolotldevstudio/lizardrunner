@@ -1039,3 +1039,111 @@ body.mobile-controls-active #copyright-notice { display: none; }
   body.touch-device .pause-actions { flex-direction: row; }
   body.touch-device .pause-actions button { padding: 8px 12px; }
 }
+
+/* ── Overnight additions: daily, missions, sound, share, footer ── */
+#mute-btn {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 60;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--border-soft);
+  background: rgba(10, 18, 8, 0.75);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+#mute-btn:hover { background: rgba(30, 48, 22, 0.9); }
+#daily-btn {
+  margin-top: 8px;
+  padding: 10px 18px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: rgba(255,255,255,0.05);
+  color: var(--text);
+  font-weight: 700;
+  cursor: pointer;
+}
+#daily-btn:hover { transform: translateY(-1px); background: rgba(107,214,111,0.12); }
+.extras-line {
+  margin-top: 6px;
+  max-width: 420px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  text-align: center;
+}
+.start-seo-line {
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.forgot-link {
+  margin-top: 2px;
+  padding: 4px 0 0;
+  border: none;
+  background: none;
+  color: var(--text-dim);
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.forgot-link:hover { color: var(--green); }
+#site-footer {
+  margin-top: 12px;
+  font-size: 11px;
+}
+#site-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 12px;
+}
+#site-footer a { color: var(--text-dim); text-decoration: none; }
+#site-footer a:hover { color: var(--green); text-decoration: underline; }
+#go-daily-msg {
+  margin: 6px 0 0;
+  color: var(--amber);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Desktop: put the login panel beside the menu so the Daily Challenge
+   button and footer links stay above the fold on a normal laptop screen. */
+@media (min-width: 760px) {
+  body:not(.touch-device) #start-content {
+    max-width: 760px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 230px;
+    column-gap: 26px;
+    align-items: center;
+    justify-items: center;
+  }
+  body:not(.touch-device) #start-content > * { grid-column: 1; }
+  body:not(.touch-device) #start-content > .auth-panel {
+    grid-column: 2;
+    grid-row: 1 / span 30;
+    align-self: start;
+    margin-bottom: 0;
+  }
+}
+/* Phones: keep the menu short. */
+@media (pointer: coarse) {
+  #mission-info, .start-seo-line, #site-footer { display: none; }
+  #daily-btn { margin-top: 4px; padding: 6px 12px; font-size: 12px; }
+  .extras-line { margin-top: 2px; }
+}
+
+/* Tighter menu spacing on desktop so all links fit without scrolling. */
+@media (min-width: 760px) {
+  body:not(.touch-device) #start-content { padding-top: 16px; padding-bottom: 14px; }
+  body:not(.touch-device) #start-buttons { gap: 8px; }
+  body:not(.touch-device) #leaderboard-btn { margin-top: 2px; }
+  body:not(.touch-device) #daily-btn { margin-top: 6px; }
+  body:not(.touch-device) .extras-line { margin-top: 4px; }
+  body:not(.touch-device) .start-seo-line { margin-top: 6px; }
+  body:not(.touch-device) #site-footer { margin-top: 8px; }
+}

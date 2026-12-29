@@ -3,13 +3,52 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Lizard Run</title>
-  <link rel="stylesheet" href="style.css"/>
+  <title>Lizard Run — Free Online Lizard Survival Game (Solo &amp; Multiplayer)</title>
+  <meta name="description" content="Play Lizard Run free in your browser. Dodge rats, stoats and cats, keep your body temperature in the green zone, and race other players online. No download needed."/>
+  <link rel="canonical" href="https://lizardrunner.xyz/"/>
+  <meta name="robots" content="index,follow"/>
+  <meta name="theme-color" content="#1e2a14"/>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml"/>
+  <meta property="og:type" content="website"/>
+  <meta property="og:site_name" content="Lizard Run"/>
+  <meta property="og:title" content="Lizard Run — Free Online Lizard Survival Game"/>
+  <meta property="og:description" content="Dodge predators, keep your lizard warm, and beat other players online. Free in your browser."/>
+  <meta property="og:url" content="https://lizardrunner.xyz/"/>
+  <meta property="og:image" content="https://lizardrunner.xyz/og-image.jpg"/>
+  <meta name="twitter:card" content="summary_large_image"/>
+  <meta name="twitter:title" content="Lizard Run — Free Online Lizard Survival Game"/>
+  <meta name="twitter:description" content="Dodge predators, keep your lizard warm, and beat other players online. Free in your browser."/>
+  <meta name="twitter:image" content="https://lizardrunner.xyz/og-image.jpg"/>
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin/>
+  <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
+  <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
+  <link rel="stylesheet" href="style.css?v=2"/>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "VideoGame",
+    "name": "Lizard Run",
+    "url": "https://lizardrunner.xyz/",
+    "image": "https://lizardrunner.xyz/og-image.jpg",
+    "description": "Free browser survival game. Dodge predators, keep your lizard's body temperature in the green zone, and play solo or online multiplayer.",
+    "genre": ["Arcade", "Survival", "Multiplayer"],
+    "gamePlatform": ["Web browser"],
+    "operatingSystem": "Any",
+    "applicationCategory": "Game",
+    "playMode": ["SinglePlayer", "MultiPlayer"],
+    "inLanguage": "en",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "publisher": { "@type": "Organization", "name": "Axolotl Studios" }
+  }
+  </script>
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3389416999396262"
-     crossorigin="anonymous"></script> 
+     crossorigin="anonymous"></script>
 </head>
 <body>
 <div id="game-wrapper">
+
+  <button id="mute-btn" type="button" aria-label="Mute sound" aria-pressed="false">🔊</button>
 
   <!-- ── START SCREEN ─────────────────────────────────── -->
   <div id="start-screen">
@@ -26,6 +65,7 @@
               <input type="email" id="login-email" placeholder="Email" autocomplete="email"/>
               <input type="password" id="login-password" placeholder="Password" autocomplete="current-password"/>
               <button class="auth-submit" onclick="handleLogin('start')">Log in</button>
+              <button type="button" class="forgot-link" onclick="handleForgot('start')">Forgot password?</button>
               <p class="auth-error hidden" id="login-error"></p>
             </div>
             <div id="form-register" class="auth-form hidden">
@@ -47,10 +87,16 @@
       <h1>LIZARD RUN</h1>
       <p class="subtitle">thermoregulate or die</p>
 
-      <div class="start-instructions">c
+      <div class="start-instructions desktop-only">
         <span>↑ ↓ switch lane</span>
         <span>→ speed burst</span>
         <span>Space hide in burrow</span>
+      </div>
+      <div class="start-instructions touch-only">
+        <span>▲ ▼ switch lane</span>
+        <span>Burst for speed</span>
+        <span>Burrow to hide</span>
+        <span>Sprint, jump and push with the buttons</span>
       </div>
 
       <div class="start-meta">
@@ -66,6 +112,19 @@
       </div>
 
       <button id="leaderboard-btn">🏆 Leaderboard</button>
+      <button id="daily-btn" type="button">📅 Daily Challenge</button>
+      <div id="daily-info" class="extras-line"></div>
+      <div id="mission-info" class="extras-line"></div>
+      <p class="start-seo-line">Free browser game — play solo or online. No download needed.</p>
+      <footer id="site-footer">
+        <nav aria-label="Site links">
+          <a href="/how-to-play.html">How to Play</a>
+          <a href="/tips.html">Tips</a>
+          <a href="/about.html">About</a>
+          <a href="/privacy.html">Privacy</a>
+          <a href="/contact.html">Contact</a>
+        </nav>
+      </footer>
 
     </div>
   </div>
@@ -136,6 +195,7 @@
               <input type="email" id="go-login-email" placeholder="Email"/>
               <input type="password" id="go-login-password" placeholder="Password"/>
               <button class="auth-submit" onclick="handleLogin('go')">Log in</button>
+              <button type="button" class="forgot-link" onclick="handleForgot('go')">Forgot password?</button>
               <p class="auth-error hidden" id="go-login-error"></p>
             </div>
             <div id="form-register-go" class="auth-form hidden">
@@ -173,10 +233,12 @@
       </div>
 
       <p id="go-lb-msg" class="hidden"></p>
+      <p id="go-daily-msg" class="hidden"></p>
       <p id="go-ranked-result" class="hidden"></p>
 
       <div id="go-buttons">
         <button id="restart-btn">Play Again</button>
+        <button id="go-share-btn">📤 Share</button>
         <button id="go-home-btn">🏠 Home</button>
         <button id="go-store-btn">🛒 Store</button>
       </div>
@@ -197,20 +259,47 @@
     <ol id="lb-list"></ol>
   </div>
 
+  <!-- ── MOBILE TOUCH CONTROLS (landscape) ─────────────── -->
+  <div id="mobile-controls" class="hidden" aria-hidden="true">
+    <div class="mc-rail mc-rail-left">
+      <button type="button" class="mc-btn" data-action="up" aria-label="Move up one lane">▲</button>
+      <button type="button" class="mc-btn" data-action="down" aria-label="Move down one lane">▼</button>
+    </div>
+    <div class="mc-rail mc-rail-right">
+      <button type="button" class="mc-btn" data-action="burst">Burst</button>
+      <button type="button" class="mc-btn" data-action="sprint">Sprint</button>
+      <button type="button" class="mc-btn" data-action="jump">Jump</button>
+      <button type="button" class="mc-btn" data-action="burrow">Burrow</button>
+      <button type="button" class="mc-btn mc-mp-only hidden" data-action="push">Push</button>
+      <button type="button" class="mc-btn mc-mp-only hidden" data-action="flick">Flick</button>
+    </div>
+  </div>
+
+  <!-- ── ROTATE TO LANDSCAPE (touch devices in portrait) ── -->
+  <div id="rotate-overlay" class="hidden" aria-hidden="true">
+    <div class="rotate-box">
+      <div class="rotate-icon" aria-hidden="true"></div>
+      <h2>Rotate your phone</h2>
+      <p>Turn your phone sideways to play.</p>
+    </div>
+  </div>
+
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-<script src="serverConfig.js"></script>
-<script src="config.js"></script>
-<script src="serverManager.js"></script>
-<script src="socketOptions.js"></script>
-<script src="multiplayerRender.js"></script>
-<script src="store.js"></script>
-<script type="module" src="firebase.js"></script>
-<script src="leaderboard.js"></script>
-<script src="multiplayer.js"></script>
-<script src="game.js"></script>
+<script src="serverConfig.js?v=2"></script>
+<script src="config.js?v=2"></script>
+<script src="serverManager.js?v=2"></script>
+<script src="socketOptions.js?v=2"></script>
+<script src="multiplayerRender.js?v=2"></script>
+<script src="store.js?v=2"></script>
+<script type="module" src="firebase.js?v=2"></script>
+<script src="leaderboard.js?v=2"></script>
+<script src="multiplayer.js?v=2"></script>
+<script src="audio.js?v=2"></script>
+<script src="monitor.js?v=2"></script>
+<script src="game.js?v=2"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">
@@ -270,7 +359,54 @@ async function handleRegister(ctx) {
   } catch (e) { showAuthError(err, e.message); }
 }
 
+async function handleForgot(ctx) {
+  const p   = ctx === 'go' ? 'go-' : '';
+  const err = ctx === 'go' ? 'go-login-error' : 'login-error';
+  let email = (document.getElementById(p + 'login-email')?.value || '').trim();
+  if (!email) {
+    email = (window.prompt('Type your email to reset your password') || '').trim();
+  }
+  if (!email) return;
+  try {
+    if (typeof window.fbResetPassword !== 'function') {
+      throw new Error('Password reset is not ready yet. Try again in a moment.');
+    }
+    await window.fbResetPassword(email);
+    const el = document.getElementById(err);
+    if (el) {
+      el.textContent = 'Password reset email sent. Check your inbox.';
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 6000);
+    }
+  } catch (e) {
+    showAuthError(err, e.message || 'Could not send reset email');
+  }
+}
+
 async function handleLogout() { await window.fbLogout(); }
+
+/* SHARE BUTTON */
+document.getElementById('go-share-btn')?.addEventListener('click', async () => {
+  const score = window.__lrLastScore || 0;
+  const text = score > 0
+    ? `I ran ${score}m in Lizard Run! Can you beat me? 🦎`
+    : 'Come play Lizard Run with me! 🦎';
+  const url = 'https://lizardrunner.xyz/';
+  const btn = document.getElementById('go-share-btn');
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: 'Lizard Run', text, url });
+      return;
+    }
+    await navigator.clipboard.writeText(`${text} ${url}`);
+    if (btn) {
+      btn.textContent = '✅ Copied!';
+      setTimeout(() => { btn.textContent = '📤 Share'; }, 1800);
+    }
+  } catch (e) {
+    window.prompt('Copy this link:', `${text} ${url}`);
+  }
+});
 </script>
   <div id="copyright-notice">© Axolotl Studios</div>
 </body>

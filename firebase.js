@@ -6,6 +6,7 @@ import {
   getAuth,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut,
   onAuthStateChanged,
   updateProfile
@@ -268,6 +269,16 @@ window.fbLogin = async function(email, password) {
   const result = await signInWithEmailAndPassword(auth, email, password);
   console.log('[FB] fbLogin success', { uid: result.user.uid, email: result.user.email });
   return result;
+};
+
+// ── Password reset ───────────────────────────────────────────────
+// Sends a reset link to the email. Works when the player is logged out.
+window.fbResetPassword = async function(email) {
+  const clean = String(email || '').trim();
+  if (!clean) throw new Error('Type your email first, then press Forgot password.');
+  console.log('[FB] fbResetPassword', { email: clean });
+  await sendPasswordResetEmail(auth, clean);
+  return true;
 };
 
 // ── Logout ────────────────────────────────────────────────────────

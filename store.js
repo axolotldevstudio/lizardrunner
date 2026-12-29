@@ -110,10 +110,15 @@ function saveData() {
     owned: [...window.LR.owned],
     equipped: window.LR.equipped,
   });
-  localStorage.setItem('lizardrun_scales',   String(window.LR.scales));
-  localStorage.setItem('lizardrun_owned',    JSON.stringify([...window.LR.owned]));
-  localStorage.setItem('lizardrun_equipped', JSON.stringify(window.LR.equipped));
-  localStorage.setItem('lizardrun_best',     String(window.LR.best));
+  try {
+    localStorage.setItem('lizardrun_scales',   String(window.LR.scales));
+    localStorage.setItem('lizardrun_owned',    JSON.stringify([...window.LR.owned]));
+    localStorage.setItem('lizardrun_equipped', JSON.stringify(window.LR.equipped));
+    localStorage.setItem('lizardrun_best',     String(window.LR.best));
+  } catch (err) {
+    // Private mode or full storage: keep playing with in-memory data.
+    console.warn('[STORE] Could not save local data', err && err.message);
+  }
   // Sync full user state to Firebase if logged in
   if (window.fbSaveUserData) {
     window.fbSaveUserData({
@@ -125,16 +130,42 @@ function saveData() {
   }
 }
 
+// Safe readers: one bad saved value (or blocked storage) must never stop the
+// game from starting. Bad values are dropped and replaced with defaults.
+function readStoredJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed == null ? fallback : parsed;
+  } catch (err) {
+    console.warn('[STORE] Ignoring bad saved data for', key, err && err.message);
+    try { localStorage.removeItem(key); } catch (e) {}
+    return fallback;
+  }
+}
+
+function readStoredInt(key, fallback) {
+  try {
+    const value = parseInt(localStorage.getItem(key) || '', 10);
+    return Number.isFinite(value) && value >= 0 ? value : fallback;
+  } catch (err) {
+    return fallback;
+  }
+}
+
 function loadData() {
+  const ownedSaved = readStoredJSON('lizardrun_owned', ['classic', 'none']);
+  const equippedSaved = readStoredJSON('lizardrun_equipped', {});
   window.LR = {
-    scales:   parseInt(localStorage.getItem('lizardrun_scales')   || '0'),
-    best:     parseInt(localStorage.getItem('lizardrun_best')      || '0'),
-    owned:    new Set(JSON.parse(localStorage.getItem('lizardrun_owned') || '["classic","none"]')),
+    scales: readStoredInt('lizardrun_scales', 0),
+    best:   readStoredInt('lizardrun_best', 0),
+    owned:  new Set(Array.isArray(ownedSaved) ? ownedSaved.filter(id => typeof id === 'string') : ['classic', 'none']),
     // Fill any missing slot with the free default, so old saved data and the
     // database rules always see all four equipped keys.
     equipped: {
       skin: 'classic', trail: 'none', hat: 'none', powerup: 'none',
-      ...JSON.parse(localStorage.getItem('lizardrun_equipped') || '{}')
+      ...(equippedSaved && typeof equippedSaved === 'object' && !Array.isArray(equippedSaved) ? equippedSaved : {})
     }
   };
   // Always own free items
@@ -639,6 +670,13 @@ document.addEventListener('DOMContentLoaded', () => {
   console.log('[STORE] DOMContentLoaded');
   loadData();
   updateScalesDisplay();
+
+  // Premium items cannot be bought yet (no checkout function). Hide the tab
+  // so players do not hit a dead end.
+  const premiumTabBtn = document.querySelector('.tab-btn[data-tab="premium"]');
+  if (premiumTabBtn && typeof window.fbCreateCheckoutSession !== 'function') {
+    premiumTabBtn.classList.add('hidden');
+  }
 
   if (!window.CONFIG?.ENABLE_STORE) {
     document.getElementById('store-btn')?.classList.add('hidden');

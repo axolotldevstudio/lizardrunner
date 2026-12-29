@@ -81,3 +81,7 @@ node_modules/
 **\\/firebase-key.json
 
 /functions
+
+# Newgrounds build output (the zip in newgrounds/ is kept)
+newgrounds/build/
+scripts/.cache/
