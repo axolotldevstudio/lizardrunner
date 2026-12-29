@@ -4,6 +4,9 @@ const MAX_PLAYERS_PER_MATCH = Number(process.env.MAX_PLAYERS_PER_MATCH) || 2;
 const MAX_LOBBY_PLAYERS = MAX_PLAYERS_PER_MATCH;
 // Minimum players required to start a match (default 2)
 const MIN_PLAYERS_TO_START = Number(process.env.MIN_PLAYERS_TO_START) || 2;
+// Casual lobbies fill empty seats with bots after this wait so one player can
+// start a match when nobody else is online. Ranked never uses bots.
+const BOT_FILL_DELAY_MS = Number(process.env.BOT_FILL_DELAY_MS) || 8000;
 // Default lobby countdown (ms) when minimum players reached — set to 30s
 const MATCHMAKING_TIMEOUT_MS = Number(process.env.MATCHMAKING_TIMEOUT_MS) || 30000;
 const LOBBY_COUNTDOWN_MS = MATCHMAKING_TIMEOUT_MS;
@@ -73,6 +76,7 @@ module.exports = {
   MAX_PLAYERS_PER_MATCH,
   MAX_LOBBY_PLAYERS,
   MIN_PLAYERS_TO_START,
+  BOT_FILL_DELAY_MS,
   MATCHMAKING_TIMEOUT_MS,
   LOBBY_COUNTDOWN_MS,
   PLAYER_RECONNECT_MS,

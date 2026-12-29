@@ -44,13 +44,14 @@ class Matchmaking {
     const lobbies = Array.from(this.lobbies.values()).filter(Boolean);
     const byMode = lobbies.reduce((acc, lobby) => {
       if (!acc[lobby.mode]) acc[lobby.mode] = 0;
-      acc[lobby.mode] += lobby.players.length;
+      // Bots do not count as real players waiting in the queue.
+      acc[lobby.mode] += lobby.players.filter((p) => !p.isBot).length;
       return acc;
     }, {});
     return {
       casual: byMode.casual || 0,
       ranked: byMode.ranked || 0,
-      totalWaiting: lobbies.reduce((sum, lobby) => sum + lobby.players.length, 0),
+      totalWaiting: lobbies.reduce((sum, lobby) => sum + lobby.players.filter((p) => !p.isBot).length, 0),
       lobbyCount: lobbies.length,
     };
   }

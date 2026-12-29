@@ -1,4 +1,5 @@
-const { LOBBY_COUNTDOWN_MS, MIN_PLAYERS_TO_START, MAX_LOBBY_PLAYERS, RANKED_MATCHMAKING_MAX_DIFFS, RANKED_MAX_WAIT_SECONDS } = require('./constants');
+const { LOBBY_COUNTDOWN_MS, MIN_PLAYERS_TO_START, MAX_LOBBY_PLAYERS, RANKED_MATCHMAKING_MAX_DIFFS, RANKED_MAX_WAIT_SECONDS, BOT_FILL_DELAY_MS } = require('./constants');
+const { Bot } = require('./bot');
 
 function makeLobbyId() {
   return 'lobby_' + Math.random().toString(36).slice(2, 10);
@@ -16,8 +17,47 @@ class Lobby {
     this.countdownStart = null;
     this.countdownTimer = null;
     this.rankedCheckTimer = null;
+    this.botFillTimer = null;
+    // Shorten the bot-fill wait in tests so they stay fast.
+    this.botFillDelayMs = process.env.NODE_ENV === 'test' ? 100 : BOT_FILL_DELAY_MS;
     this.createdAt = Date.now();
     this.onReady = onReady;
+  }
+
+  humanCount() {
+    return this.players.filter((player) => !player.isBot).length;
+  }
+
+  cancelBotFill() {
+    if (this.botFillTimer) {
+      clearTimeout(this.botFillTimer);
+      this.botFillTimer = null;
+    }
+  }
+
+  // Casual only: if one human waits alone, add bots after a short delay so a
+  // match can start instead of waiting for another person who may never come.
+  scheduleBotFill() {
+    if (this.mode !== 'casual' || this.botFillTimer) return;
+    if (this.status !== 'waiting' || this.humanCount() === 0) return;
+    if (this.players.length >= MIN_PLAYERS_TO_START) return;
+    this.botFillTimer = setTimeout(() => {
+      this.botFillTimer = null;
+      this.fillWithBots();
+    }, this.botFillDelayMs);
+    if (this.botFillTimer.unref) this.botFillTimer.unref();
+  }
+
+  fillWithBots() {
+    if (this.mode !== 'casual' || this.status !== 'waiting' || this.humanCount() === 0) return;
+    while (this.players.length < MIN_PLAYERS_TO_START) {
+      const bot = Bot.create();
+      this.players.push(bot);
+      bot.lobby = this;
+      console.log(`[LOBBY] bot ${bot.displayName} (${bot.skill}) added to lobby ${this.id} (${this.players.length}/${MAX_LOBBY_PLAYERS})`);
+    }
+    this.broadcastUpdate();
+    this.evaluateStart();
   }
 
   addPlayer(player) {
@@ -32,7 +72,11 @@ class Lobby {
       // the allowed spread the longer the players wait).
       this.evaluateRankedPairing();
     } else {
+      if (this.players.length >= MIN_PLAYERS_TO_START) {
+        this.cancelBotFill(); // a real opponent arrived first
+      }
       this.evaluateStart();
+      this.scheduleBotFill();
     }
   }
 
@@ -40,6 +84,13 @@ class Lobby {
     this.players = this.players.filter((p) => p !== player);
     if (player.lobby === this) {
       player.lobby = null;
+    }
+    // If the last human leaves, drop any bots and stop all timers. A bot-only
+    // lobby must never linger or start a match on its own.
+    if (this.humanCount() === 0) {
+      this.cancelBotFill();
+      this.players.forEach((p) => { if (p.isBot) p.lobby = null; });
+      this.players = this.players.filter((p) => !p.isBot);
     }
     if (this.players.length < MIN_PLAYERS_TO_START) {
       this.cancelCountdown();
@@ -95,6 +146,7 @@ class Lobby {
   }
 
   evaluateStart() {
+    if (this.humanCount() === 0) return;
     // If we have the maximum allowed players, start countdown immediately
     if (this.players.length >= MAX_LOBBY_PLAYERS) {
       return this.startCountdown();
@@ -110,6 +162,7 @@ class Lobby {
 
   startCountdown() {
     if (this.countdownTimer) return;
+    this.cancelBotFill();
     this.stopRankedTimer();
     this.status = 'starting';
     // Use a short 3 second countdown for quick matches
@@ -144,6 +197,7 @@ class Lobby {
   }
 
   startMatch() {
+    this.cancelBotFill();
     this.stopRankedTimer();
     if (this.players.length < MIN_PLAYERS_TO_START) {
       this.status = 'waiting';

@@ -324,6 +324,7 @@ class Match {
 
     this.maybeSpawnZone();
     this.updateZones();
+    this.updateBots();
     alivePlayers.forEach((player) => {
       const activeZone = this.zones.find((z) => {
         const zoneLaneMin = Math.floor(z.yTop / 100);
@@ -345,6 +346,18 @@ class Match {
       this.broadcastState();
     }
     this.checkGameEnd();
+  }
+
+  // Let bots feed inputs into the normal input pipeline every tick.
+  updateBots() {
+    for (const player of this.players) {
+      if (!player.isBot || !player.alive) continue;
+      try {
+        player.act(this);
+      } catch (err) {
+        console.warn('[GAME] Bot error:', err && err.message ? err.message : err);
+      }
+    }
   }
 
   resolveAttacks() {

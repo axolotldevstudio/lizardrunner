@@ -62,11 +62,8 @@ function createServerInstance(port = process.env.PORT || 3001) {
     });
 
   const isAllowedOrigin = (origin) => {
-    if (!origin || origin === 'null') {
-      return true;
-    }
-
-    if (origin.startsWith('file://')) {
+    // No Origin header means a non-browser client; those still have to pass auth.
+    if (!origin) {
       return true;
     }
 
@@ -74,7 +71,9 @@ function createServerInstance(port = process.env.PORT || 3001) {
       const candidateUrl = new URL(origin);
       const candidateHost = candidateUrl.hostname;
 
-      if (candidateHost.endsWith('.pages.dev') || candidateHost === 'pages.dev') {
+      // Only this project's own Cloudflare Pages site and its preview URLs.
+      // Other people's *.pages.dev sites must not use this game server.
+      if (candidateHost === 'lizardrunnerdev.pages.dev' || candidateHost.endsWith('.lizardrunnerdev.pages.dev')) {
         return true;
       }
 
@@ -282,6 +281,44 @@ function createServerInstance(port = process.env.PORT || 3001) {
       queue: matchmaking.getQueueSnapshot(),
       timestamp: Date.now(),
     });
+  });
+
+  // ── Client error reports ─────────────────────────────────────────
+  // The browser sends a small report when the page hits an uncaught error,
+  // so crashes that only happen for players can be seen on the server.
+  const clientErrors = [];
+  const clientErrorHits = new Map();
+  app.post('/client-error', (req, res) => {
+    try {
+      const ip = req.ip || 'unknown';
+      const now = Date.now();
+      const hit = clientErrorHits.get(ip) || { count: 0, start: now };
+      if (now - hit.start > 60000) { hit.count = 0; hit.start = now; }
+      hit.count += 1;
+      clientErrorHits.set(ip, hit);
+      if (hit.count <= 30) {
+        const body = req.body || {};
+        const message = String(body.message || '').slice(0, 300);
+        if (message) {
+          clientErrors.push({
+            message,
+            source: String(body.source || '').slice(0, 200),
+            line: Number(body.line) || 0,
+            page: String(body.page || '').slice(0, 200),
+            at: now,
+          });
+          if (clientErrors.length > 100) clientErrors.shift();
+          console.warn('[CLIENT-ERROR]', message, body.source || '', body.line || '');
+        }
+      }
+    } catch (err) {
+      // never let error logging break anything
+    }
+    res.sendStatus(204);
+  });
+
+  app.get('/client-errors', (req, res) => {
+    res.json(clientErrors.slice(-20));
   });
 
   app.get('/leaderboard/multiplayer', async (req, res) => {
