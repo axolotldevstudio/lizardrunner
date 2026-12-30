@@ -117,3 +117,13 @@ th { color: var(--text); }
 .site-footer a { color: var(--text-dim); text-decoration: none; }
 .site-footer a:hover { color: var(--green); text-decoration: underline; }
 .faq h3 { font-size: 17px; margin: 20px 0 4px; color: var(--text); }
+th, td { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .site-header { padding: 14px 16px; }
+  .site-header nav { gap: 6px 12px; }
+  .site-header nav a { padding: 4px 0; }
+  main { padding: 6px 16px 32px; }
+  .site-footer { padding: 16px; }
+  th, td { padding: 7px 6px; font-size: 14px; }
+  .cta { display: block; text-align: center; }
+}

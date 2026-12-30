@@ -1,67 +1,64 @@
 # Lizard Runner
 
-Lizard Runner is a browser-based multiplayer survival game built with p5.js and Socket.IO.
-Players dodge hazards, manage temperature, and compete in short matches while the server authoritatively updates state and resolves player interactions.
+Lizard Runner is a free browser survival game made by Axolotl Studios. You are a lizard running down four lanes. Sun and shade zones change your body temperature. Rats, stoats and cats want you dead. Keep the temperature bar in the green zone and survive as long as you can.
 
-## Game Overview
+Play at [lizardrunner.xyz](https://lizardrunner.xyz/). It runs on desktop and on phones in landscape.
 
-- Fast-paced lane-based survival gameplay.
-- Multiplayer matches are server-authoritative, with the server broadcasting player state and hazards.
-- The game is designed to render smoothly on the client while the server handles match logic, collisions, and state synchronization.
+## Features
+
+- Solo endless run with a saved best score and scales (the free in-game currency).
+- Daily Challenge: one seeded run per UTC day, plus a streak and three daily missions.
+- Multiplayer: casual matches (bots fill an empty seat) and human-only ranked matches with an Elo rating.
+- Store: skins, trails, hats and perks bought with scales.
+- Hide control hints option for players who know the keys.
+- Newgrounds build: solo play offline, no ads, no accounts, casual multiplayer on demand.
 
 ## Controls
 
 - `Arrow Up` / `W` — move up one lane
 - `Arrow Down` / `S` — move down one lane
-- `Space` — burrow
-- `Shift` — sprint
-- `P` — push opponent
-- `F` — flick predator
-- `J` — jump
-- `→` — burst
+- `Arrow Right` — burst (fast dash, adds heat)
+- `Space` — burrow (hide and cool down)
+- `Shift` — sprint (drains energy, adds heat)
+- `J` — jump over ground hazards
+- `A` / `F` / `P` — attack, flick a predator, push (multiplayer)
+- `Esc` or `P` — pause (solo only)
+- `F3` — performance panel
 
-## Multiplayer
+## Project structure
 
-The multiplayer experience uses Socket.IO to connect the browser client to a backend match server.
+- `index.html` — main game page and auth UI
+- `game.js` — p5.js game loop, rendering, solo and multiplayer client logic
+- `multiplayer.js` — socket connection, match search and socket events
+- `serverManager.js` — server health checks, latency choice and failover
+- `store.js` — store items and purchases
+- `authMessages.js` — plain-language login, register and reset messages
+- `audio.js` — Web Audio sound effects (no audio files)
+- `leaderboard.js`, `multiplayerRender.js`, `monitor.js` — leaderboard UI, opponent layout, error reporting
+- `lizardserver/` — authoritative Socket.IO match server, bots, matchmaking and tests
+- `newgrounds/` — Newgrounds build output and upload guide
+- `scripts/` — Newgrounds build, share image, IndexNow ping
+- `pages.css`, `style.css`, `premium-store.css` — page and game styles
+- Info pages: `how-to-play.html`, `tips.html`, `about.html`, `contact.html`, `privacy.html`, `blog/`, `404.html`
 
-Key multiplayer files:
+## Tests
 
-- `multiplayer.js` — client connection flow, match search, cancel, and socket event handling
-- `serverManager.js` — client-side server health checks, latency selection, and failover logic
-- `serverConfig.js` — server URL configuration for available multiplayer backends
-- `lizardserver/server.js` — authoritative multiplayer server, matchmaking, and state broadcasting
-- `lizardserver/game.js` — server-side match loop, obstacle spawning, and match resolution
+```bash
+node --check game.js
+node scripts/build-newgrounds.mjs
+cd lizardserver && npm run test:node --silent   # quick node tests
+cd lizardserver && npx jest --silent            # full server test suite
+```
 
-### Server discovery
+## Multiplayer server
 
-- The client checks server health via `/health` and picks the best available endpoint.
-- If the active server disconnects, the client attempts automatic failover to another available server.
+`lizardserver/server.js` is the authoritative match server: it runs the match loop, hazards, thermal zones, bots, ranked Elo updates and leaderboard endpoints. The client checks `/health` and fails over to another server if the active one drops.
 
-### Matchmaking
-
-- Players search for a match using `find_match`.
-- The server groups waiting players and starts a match once enough players are available.
-- The client keeps a small queue and renders incoming server updates while preserving responsive local visuals.
-
-## Project Structure
-
-- `index.html` — main game page
-- `game.js` — core p5 game logic, rendering, and single/multiplayer handling
-- `multiplayer.js` — multiplayer UI and socket integration
-- `serverManager.js` — client server selection and health checks
-- `store.js` — in-game store logic
-- `style.css` — game styling
-- `lizardserver/` — multiplayer backend and server tests
+Environment variables for `lizardserver/.env`: `PORT`, `NODE_ENV`, `ALLOWED_ORIGINS`, `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_DATABASE_URL`. Do not commit real keys.
 
 ## Notes
 
-- The game uses Firebase for optional profile and leaderboard integration.
-- Do not commit private Firebase keys or service account credentials to the frontend.
-- For local testing, set `window.CONFIG.IS_DEV` or use `localhost` to enable development behavior.
-
-## Want to contribute?
-
-- Improve multiplayer smoothness by tuning server broadcast cadence and client interpolation.
-- Add additional powerups, hazards, or match modes.
-- Polish the UI and HUD for multiplayer feedback.
-
+- Firebase is used for optional accounts, saved progress, leaderboards and ranked play.
+- Do not commit private keys or service account credentials. Only public Firebase web config belongs in `firebase.js`.
+- The site is hosted on Cloudflare Pages. Push to `main` deploys it. A top-level `404.html` makes unknown paths return a real 404 page.
+- The AWS game server updates itself from `main` with the `lizard-auto-update.timer` systemd timer.

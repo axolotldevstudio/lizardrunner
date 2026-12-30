@@ -106,7 +106,7 @@ write('style.css', css);
 // ── 3. Game files ────────────────────────────────────────────────────
 for (const file of [
   'serverConfig.js', 'config.js', 'serverManager.js', 'socketOptions.js',
-  'multiplayerRender.js', 'multiplayer.js', 'audio.js', 'store.js', 'game.js', 'favicon.svg'
+  'multiplayerRender.js', 'multiplayer.js', 'audio.js', 'store.js', 'authMessages.js', 'game.js', 'favicon.svg'
 ]) {
   write(file, read(file));
 }

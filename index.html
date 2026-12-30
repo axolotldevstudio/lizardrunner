@@ -14,23 +14,23 @@
   <meta property="og:title" content="Lizard Runner — Free Online Lizard Survival Game"/>
   <meta property="og:description" content="Dodge predators, keep your lizard warm, and beat other players online. Free in your browser."/>
   <meta property="og:url" content="https://lizardrunner.xyz/"/>
-  <meta property="og:image" content="https://lizardrunner.xyz/og-image.jpg"/>
+  <meta property="og:image" content="https://lizardrunner.xyz/og-image.jpg?v=2"/>
   <meta name="twitter:card" content="summary_large_image"/>
   <meta name="twitter:title" content="Lizard Runner — Free Online Lizard Survival Game"/>
   <meta name="twitter:description" content="Dodge predators, keep your lizard warm, and beat other players online. Free in your browser."/>
-  <meta name="twitter:image" content="https://lizardrunner.xyz/og-image.jpg"/>
+  <meta name="twitter:image" content="https://lizardrunner.xyz/og-image.jpg?v=2"/>
   <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin/>
   <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
-  <link rel="stylesheet" href="style.css?v=10"/>
+  <link rel="stylesheet" href="style.css?v=11"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "VideoGame",
     "name": "Lizard Runner",
     "url": "https://lizardrunner.xyz/",
-    "image": "https://lizardrunner.xyz/og-image.jpg",
+    "image": "https://lizardrunner.xyz/og-image.jpg?v=2",
     "description": "Free browser survival game. Dodge predators, keep your lizard's body temperature in the green zone, and play solo or online multiplayer.",
     "genre": ["Arcade", "Survival", "Multiplayer"],
     "gamePlatform": ["Web browser"],
@@ -312,18 +312,19 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-<script src="serverConfig.js?v=10"></script>
-<script src="config.js?v=10"></script>
-<script src="serverManager.js?v=10"></script>
-<script src="socketOptions.js?v=10"></script>
-<script src="multiplayerRender.js?v=10"></script>
-<script src="store.js?v=10"></script>
-<script type="module" src="firebase.js?v=10"></script>
-<script src="leaderboard.js?v=10"></script>
-<script src="multiplayer.js?v=10"></script>
-<script src="audio.js?v=10"></script>
-<script src="monitor.js?v=10"></script>
-<script src="game.js?v=10"></script>
+<script src="serverConfig.js?v=11"></script>
+<script src="config.js?v=11"></script>
+<script src="serverManager.js?v=11"></script>
+<script src="socketOptions.js?v=11"></script>
+<script src="multiplayerRender.js?v=11"></script>
+<script src="store.js?v=11"></script>
+<script type="module" src="firebase.js?v=11"></script>
+<script src="leaderboard.js?v=11"></script>
+<script src="multiplayer.js?v=11"></script>
+<script src="audio.js?v=11"></script>
+<script src="monitor.js?v=11"></script>
+<script src="authMessages.js?v=11"></script>
+<script src="game.js?v=11"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">
@@ -364,27 +365,50 @@ function showAuthError(id, msg) {
   setTimeout(() => el.classList.add('hidden'), 4000);
 }
 
+const AUTH_TEXT = window.LRAuthMessages || {
+  getAuthErrorMessage: (e) => (e && e.message) || 'Something went wrong. Try again.',
+  isValidEmail: () => true,
+};
+
 async function handleLogin(ctx) {
   const p   = ctx === 'go' ? 'go-' : '';
   const err = ctx === 'go' ? 'go-login-error' : 'login-error';
+  const email = document.getElementById(p + 'login-email').value.trim();
+  const password = document.getElementById(p + 'login-password').value;
+  if (!email || !password) {
+    showAuthError(err, 'Type your email and password.');
+    return;
+  }
+  if (!AUTH_TEXT.isValidEmail(email)) {
+    showAuthError(err, AUTH_TEXT.getAuthErrorMessage({ code: 'auth/invalid-email' }));
+    return;
+  }
   try {
-    await window.fbLogin(
-      document.getElementById(p + 'login-email').value,
-      document.getElementById(p + 'login-password').value
-    );
-  } catch (e) { showAuthError(err, e.message); }
+    await window.fbLogin(email, password);
+  } catch (e) { showAuthError(err, AUTH_TEXT.getAuthErrorMessage(e)); }
 }
 
 async function handleRegister(ctx) {
   const p   = ctx === 'go' ? 'go-' : '';
   const err = ctx === 'go' ? 'go-reg-error' : 'reg-error';
+  const username = document.getElementById(p + 'reg-username').value.trim();
+  const email = document.getElementById(p + 'reg-email').value.trim();
+  const password = document.getElementById(p + 'reg-password').value;
+  if (username.length < 2) {
+    showAuthError(err, 'Pick a username with at least 2 characters.');
+    return;
+  }
+  if (!AUTH_TEXT.isValidEmail(email)) {
+    showAuthError(err, AUTH_TEXT.getAuthErrorMessage({ code: 'auth/invalid-email' }));
+    return;
+  }
+  if (password.length < 6) {
+    showAuthError(err, AUTH_TEXT.getAuthErrorMessage({ code: 'auth/weak-password' }));
+    return;
+  }
   try {
-    await window.fbRegister(
-      document.getElementById(p + 'reg-email').value,
-      document.getElementById(p + 'reg-password').value,
-      document.getElementById(p + 'reg-username').value
-    );
-  } catch (e) { showAuthError(err, e.message); }
+    await window.fbRegister(email, password, username);
+  } catch (e) { showAuthError(err, AUTH_TEXT.getAuthErrorMessage(e)); }
 }
 
 async function handleForgot(ctx) {
@@ -395,6 +419,10 @@ async function handleForgot(ctx) {
     email = (window.prompt('Type your email to reset your password') || '').trim();
   }
   if (!email) return;
+  if (!AUTH_TEXT.isValidEmail(email)) {
+    showAuthError(err, AUTH_TEXT.getAuthErrorMessage({ code: 'auth/invalid-email' }));
+    return;
+  }
   try {
     if (typeof window.fbResetPassword !== 'function') {
       throw new Error('Password reset is not ready yet. Try again in a moment.');
@@ -407,7 +435,7 @@ async function handleForgot(ctx) {
       setTimeout(() => el.classList.add('hidden'), 6000);
     }
   } catch (e) {
-    showAuthError(err, e.message || 'Could not send reset email');
+    showAuthError(err, AUTH_TEXT.getAuthErrorMessage(e));
   }
 }
 

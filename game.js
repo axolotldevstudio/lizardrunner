@@ -522,7 +522,7 @@ new p5(function(p) {
         tuatara.targetY = laneY(tuatara.predictedLane ?? tuatara.lane ?? serverLane);
       }
       tuatara.inBurrow = !!me.inBurrow;
-      tuatara.jumpTimer = Math.max(0, Number(me.jumpTimer || 0));
+      tuatara.jumpTimer = Math.max(0, Number(me.jumpActive || 0));
       tuatara.shieldHits = Number(me.shieldHits || 0);
       tuatara.energy = Number((me.energy ?? ENERGY_START).toFixed(1));
       tuatara.sprinting = !!me.sprinting;
@@ -978,6 +978,7 @@ new p5(function(p) {
     multiplayerMode = isMultiplayer;
     multiplayerRunning = isMultiplayer;
     mpPredatorAlert = '';
+    paused = false;
     pausedByOrientation = false;
     setMobileControlsVisible(true);
 
@@ -1045,7 +1046,7 @@ new p5(function(p) {
       const blend = 1 - Math.pow(1 - age, 2);
       const lane = Math.max(0, Math.min(LANE_COUNT - 1, state ? baseLane + (serverLane - baseLane) * blend : serverLane));
       const baseY = laneY(lane);
-      const jumpTimer = pl.jumpTimer || 0;
+      const jumpTimer = Math.min(20, Number(pl.jumpActive ?? pl.jumpTimer ?? 0));
       const jumpOffset = jumpTimer > 0 ? -Math.sin((jumpTimer / 20) * Math.PI) * 18 * sc : 0;
       const y = baseY + jumpOffset;
 
@@ -1142,9 +1143,9 @@ new p5(function(p) {
 
     if (multiplayerRunning) {
       framesSurvived++;
-      score = Math.floor(framesSurvived / 60 * 10);
-      const hoarder = window.LR.equipped.powerup === 'hoarder';
-      earnedThisRun = Math.floor(score / 10) * (hoarder ? 2 : 1);
+      // The server owns the multiplayer score and sends it with every state.
+      // Do not replace it here with a local guess, or the HUD number jumps
+      // between two different values.
       speed = (2.5 + framesSurvived / 2200) * scaleX;
 
       // In multiplayer the server is authoritative for deaths and many gameplay outcomes.
@@ -1552,7 +1553,8 @@ new p5(function(p) {
     const hat  = STORE_ITEMS.hats.find(h => h.id === eq.hat)    || STORE_ITEMS.hats[0];
 
     const tx = tuatara.x, ty = tuatara.y;
-    const jumpOffset = (tuatara.jumpTimer || 0) > 0 ? -Math.sin(((tuatara.jumpTimer || 0) / 20) * Math.PI) * 18 * sc : 0;
+    const jumpFrames = Math.min(20, tuatara.jumpTimer || 0);
+    const jumpOffset = jumpFrames > 0 ? -Math.sin((jumpFrames / 20) * Math.PI) * 18 * sc : 0;
     const tw = tuatara.w, th = tuatara.h;
     const legOff = tuatara.frame === 0 ? 3*sc : -3*sc;
     const s = sc;
@@ -1867,7 +1869,7 @@ new p5(function(p) {
     p.textAlign(p.CENTER, p.BASELINE);
     p.fill(160, 170, 150);
     p.textSize(Math.max(8, Math.round(9 * sy)));
-    p.text('DISTANCE', cx, Math.round(11 * sy));
+    p.text(dailyMode ? 'DAILY CHALLENGE' : 'DISTANCE', cx, Math.round(11 * sy));
     p.fill(238, 228, 170);
     p.textSize(Math.max(13, Math.round(19 * sy)));
     p.textStyle(p.BOLD);

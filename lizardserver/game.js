@@ -45,6 +45,7 @@ class Match {
     this.broadcastFrequency = Math.max(2, Math.round(120 / TICK_MS));
     this.mapSeed = Math.floor(Math.random() * 1e9);
     this.onFinished = onFinished;
+    this.finished = false;
 
     // ── Environment hazards (server-authoritative "rats/stoats/cats") ──
     // Obstacles are modeled in time, not pixels: each has a spawn tick and
@@ -129,6 +130,7 @@ class Match {
           score: Number(p.score.toFixed(1)),
           inBurrow: p.inBurrow,
           jumpTimer: p.jumpTimer || 0,
+          jumpActive: p.jumpActive || 0,
           shieldHits: p.shieldHits || 0,
           energy: Number(p.energy.toFixed(1)),
           sprinting: !!p.sprinting,
@@ -269,8 +271,13 @@ class Match {
     if (Math.random() >= spawnChance) return;
 
     const lane = Math.floor(Math.random() * LANE_COUNT);
-    // Don't stack two obstacles in the same lane back-to-back
-    const laneOccupied = this.obstacles.some((o) => o.lane === lane && o.progress < 0.6);
+    // Don't stack two obstacles in the same lane back-to-back. Progress is
+    // computed from the spawn tick; stored obstacles have no progress field.
+    const laneOccupied = this.obstacles.some((o) => {
+      if (o.lane !== lane) return false;
+      const age = (this.frame - o.spawnTick) / OBSTACLE_TRAVEL_TICKS;
+      return age < 0.6;
+    });
     if (laneOccupied) return;
 
     const types = this.frame > OBSTACLE_CAT_UNLOCK_TICKS ? ['rat', 'rat', 'rat', 'rat', 'stoat', 'cat'] : ['rat', 'rat', 'rat', 'rat', 'stoat'];
@@ -388,7 +395,8 @@ class Match {
   updateScores() {
     this.players.forEach((player) => {
       if (!player.alive) return;
-      player.score += TICK_MS / 1000 * 1.5;
+      // 10 points per second, the same rate as single-player runs.
+      player.score += TICK_MS / 1000 * 10;
     });
   }
 
@@ -404,6 +412,7 @@ class Match {
           score: Number(player.score.toFixed(1)),
           inBurrow: player.inBurrow,
           jumpTimer: player.jumpTimer || 0,
+          jumpActive: player.jumpActive || 0,
           shieldHits: player.shieldHits || 0,
           energy: Number(player.energy.toFixed(1)),
           sprinting: !!player.sprinting,
@@ -425,6 +434,10 @@ class Match {
   }
 
   async endMatch(winnerIds) {
+    // A match can reach its end from several places in the same tick (time
+    // limit, last player alive, disconnect timer). Finish it only once.
+    if (this.finished) return;
+    this.finished = true;
     if (this.interval) {
       clearInterval(this.interval);
       this.interval = null;
@@ -506,9 +519,17 @@ class Match {
 
     this.players.forEach((player) => {
       player.match = null;
-      player.socket?.leave(this.id);
+      player.socket?.leave?.(this.id);
       player.resetForMatch();
     });
+
+    // Let the server remove this match from its active list so finished
+    // matches do not stay in memory forever.
+    try {
+      if (typeof this.onFinished === 'function') this.onFinished(this);
+    } catch (err) {
+      console.error('[GAME] onFinished callback failed:', err);
+    }
   }
 
   stop() {

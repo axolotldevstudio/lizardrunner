@@ -31,7 +31,10 @@ function normalizePublicUsername(value) {
 
 function createServerInstance(port = process.env.PORT || 3001) {
   const app = express();
-  app.use(express.json());
+  app.disable('x-powered-by');
+  // Request bodies are tiny (inputs, scores, error reports). Cap them so a
+  // large body cannot waste server memory.
+  app.use(express.json({ limit: '16kb' }));
 
   const useHttps = process.env.USE_HTTPS === 'true' || port === 443;
   const tlsKeyPath = process.env.TLS_KEY_PATH || '/etc/letsencrypt/live/ec2-54-144-242-242.compute-1.amazonaws.com/privkey.pem';
@@ -345,9 +348,16 @@ function createServerInstance(port = process.env.PORT || 3001) {
     res.sendStatus(204);
   });
 
+  // Read ?limit=N safely: bad values fall back to 10 instead of NaN.
+  function parseLeaderboardLimit(raw) {
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) return 10;
+    return Math.max(1, Math.min(parsed, 20));
+  }
+
   app.get('/leaderboard/multiplayer', async (req, res) => {
     try {
-      const limit = Math.max(1, Math.min(Number(req.query.limit || 10), 20));
+      const limit = parseLeaderboardLimit(req.query.limit);
       const rows = await fetchMultiplayerLeaderboard(limit);
       res.json(rows);
     } catch (err) {
@@ -358,7 +368,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
 
   app.get('/leaderboard/singleplayer', async (req, res) => {
     try {
-      const limit = Math.max(1, Math.min(Number(req.query.limit || 10), 20));
+      const limit = parseLeaderboardLimit(req.query.limit);
       const adminClient = getAdmin();
       const rtdb = getRtdb();
 

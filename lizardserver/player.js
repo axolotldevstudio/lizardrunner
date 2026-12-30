@@ -102,6 +102,7 @@ class Player {
       deathReason: this.deathReason,
       inBurrow: this.inBurrow,
       jumpTimer: this.jumpTimer || 0,
+      jumpActive: this.jumpActive || 0,
       shieldHits: this.shieldHits || 0,
       kills: this.kills || 0,
       energy: Number(this.energy.toFixed(1)),
