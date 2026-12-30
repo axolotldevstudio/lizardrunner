@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
-  <link rel="stylesheet" href="style.css?v=13"/>
+  <link rel="stylesheet" href="style.css?v=14"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -56,6 +56,7 @@
 
       <div class="start-topbar">
         <div class="scales-display">🦎 <span id="start-scales">0</span> scales</div>
+        <div class="record-display" id="start-record" title="Your best solo run">🏆 <span id="start-record-text">Best —</span></div>
         <details class="account-panel" id="account-panel-start">
           <summary class="account-toggle" title="Log in to save scores and play ranked"><span aria-hidden="true">👤</span> <span class="account-label" data-logged-out="Log in">Log in</span></summary>
           <div class="auth-panel account-dropdown">
@@ -254,6 +255,7 @@
         </div>
       </div>
 
+      <p id="go-details" class="hidden"></p>
       <p id="go-lb-msg" class="hidden"></p>
       <p id="go-daily-msg" class="hidden"></p>
       <p id="go-ranked-result" class="hidden"></p>
@@ -312,24 +314,26 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-<script src="serverConfig.js?v=13"></script>
-<script src="config.js?v=13"></script>
-<script src="serverManager.js?v=13"></script>
-<script src="socketOptions.js?v=13"></script>
-<script src="multiplayerRender.js?v=13"></script>
-<script src="store.js?v=13"></script>
-<script type="module" src="firebase.js?v=13"></script>
-<script src="leaderboard.js?v=13"></script>
-<script src="multiplayer.js?v=13"></script>
-<script src="audio.js?v=13"></script>
-<script src="monitor.js?v=13"></script>
-<script src="authMessages.js?v=13"></script>
-<script src="game.js?v=13"></script>
+<script src="serverConfig.js?v=14"></script>
+<script src="config.js?v=14"></script>
+<script src="serverManager.js?v=14"></script>
+<script src="socketOptions.js?v=14"></script>
+<script src="multiplayerRender.js?v=14"></script>
+<script src="store.js?v=14"></script>
+<script type="module" src="firebase.js?v=14"></script>
+<script src="leaderboard.js?v=14"></script>
+<script src="multiplayer.js?v=14"></script>
+<script src="audio.js?v=14"></script>
+<script src="monitor.js?v=14"></script>
+<script src="authMessages.js?v=14"></script>
+<script src="rewards.js?v=14"></script>
+<script src="game.js?v=14"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">
   <div id="pause-content">
     <h2>Paused</h2>
+    <p class="pause-keys"><span class="pk-desktop"><kbd>↑</kbd> <kbd>↓</kbd> lanes · <kbd>→</kbd> burst · <kbd>Space</kbd> burrow · <kbd>Shift</kbd> sprint · <kbd>J</kbd> jump</span><span class="pk-touch">Use the on-screen buttons to move, burst, burrow, sprint and jump.</span></p>
     <label class="option-toggle pause-option" title="Hide the control hints and tips during a run">
       <input type="checkbox" class="hide-hints-toggle" id="hide-hints-pause"/>
       <span>Hide control hints</span>
@@ -452,9 +456,11 @@ document.getElementById('go-share-btn')?.addEventListener('click', async () => {
   try {
     if (navigator.share) {
       await navigator.share({ title: 'Lizard Runner', text, url });
+      window.fbTrack?.('share', { method: 'native' });
       return;
     }
     await navigator.clipboard.writeText(`${text} ${url}`);
+    window.fbTrack?.('share', { method: 'clipboard' });
     if (btn) {
       btn.textContent = 'Copied!';
       setTimeout(() => { btn.textContent = 'Share'; }, 1800);

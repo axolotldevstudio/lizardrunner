@@ -1,7 +1,7 @@
 // firebase.js — Auth + Realtime DB, scores via Firebase Cloud Function
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js";
-import { getAnalytics } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-analytics.js";
+import { getAnalytics, logEvent } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-analytics.js";
 import {
   getAuth,
   createUserWithEmailAndPassword,
@@ -30,6 +30,14 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const analytics = getAnalytics(app);
+
+// Send a small named event to Firebase Analytics. Safe to call anywhere: the
+// helper never throws and does nothing when analytics is blocked.
+window.fbTrack = function(name, params = {}) {
+  try {
+    logEvent(analytics, String(name || ''), params || {});
+  } catch (e) {}
+};
 const auth = getAuth(app);
 const db = getDatabase(app);
 
@@ -188,6 +196,8 @@ onAuthStateChanged(auth, async (user) => {
     }
 
     updateAuthUI(true);
+    // The saved best may have come from another device; refresh the menu badge.
+    try { window.refreshDailyUI?.(); } catch (e) {}
 
     if (window.multiplayer && typeof window.multiplayer.isConnected === 'function' && window.multiplayer.isConnected()) {
       console.log('[FB] user logged in, reconnecting multiplayer socket with auth');
@@ -255,6 +265,7 @@ window.fbRegister = async function(email, password, username) {
     throw new Error('Username already taken — pick another');
   }
   console.log('[FB] fbRegister success', { uid, username: clean });
+  window.fbTrack?.('sign_up', { method: 'email' });
 
   // FIX: createUserWithEmailAndPassword can trigger onAuthStateChanged
   // immediately — before updateProfile()/set() above have finished writing
@@ -274,6 +285,7 @@ window.fbLogin = async function(email, password) {
   console.log('[FB] fbLogin attempt', { email });
   const result = await signInWithEmailAndPassword(auth, email, password);
   console.log('[FB] fbLogin success', { uid: result.user.uid, email: result.user.email });
+  window.fbTrack?.('login', { method: 'email' });
   return result;
 };
 

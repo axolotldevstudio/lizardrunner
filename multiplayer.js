@@ -384,6 +384,7 @@ function findMatch() {
     logMultiplayer('Ranked needs an account — switched to casual');
   }
   socket.emit('find_match', { mode: selectedMode });
+  window.fbTrack?.('multiplayer_queue_join', { mode: selectedMode });
 }
 
 function cancelFind() {
@@ -426,10 +427,10 @@ function showMultiplayerScreen() {
     setStatus('Multiplayer is disabled in this build', 'error');
     return;
   }
-  if (disconnectTimer) {
-    clearTimeout(disconnectTimer);
-    disconnectTimer = null;
-  }
+  // A finished match keeps its socket for a short moment (longer for ranked,
+  // so the ELO message can arrive). Opening this screen must close it cleanly
+  // instead of leaving a live socket and its failover listener behind.
+  if (socket || disconnectTimer) disconnectMultiplayer();
   document.getElementById('start-screen').classList.add('hidden');
   document.getElementById('gameover-screen').classList.add('hidden');
   document.getElementById('multiplayer-screen').classList.remove('hidden');

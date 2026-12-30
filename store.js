@@ -355,6 +355,7 @@ function buyItem(tab, item) {
   window.LR.scales -= item.price;
   window.LR.owned.add(item.id);
   console.log('[STORE] buyItem', { tab, itemId: item.id, price: item.price, remainingScales: window.LR.scales });
+  window.fbTrack?.('spend_virtual_currency', { value: Number(item.price) || 0, virtual_currency_name: 'scales', item_name: item.name });
   saveData();
   updateScalesDisplay();
   equipItem(tab, item);

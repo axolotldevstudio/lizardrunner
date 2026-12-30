@@ -141,6 +141,11 @@ function refreshDailyUI() {
       dailyEl.textContent = "Daily challenge ready \u2014 set today's best.";
     }
   }
+  const recordEl = document.getElementById('start-record-text');
+  if (recordEl) {
+    const best = Math.max(Number(window.LR?.best || 0), Number(window.currentUser?.bestScore || 0));
+    recordEl.textContent = best > 0 ? `Best ${best}m` : 'Best \u2014';
+  }
   if (missionEl) {
     const ms = loadMissionState();
     const parts = DAILY_MISSIONS.map((m) => {
@@ -315,7 +320,7 @@ new p5(function(p) {
   let mpFrenzyLeftMs = 0;
   let mpClockAt = 0;
   let mpMatchDurationMs = 5 * 60 * 1000;
-  let mpFrenzyBanner = 0;
+  let mpFrenzyBannerUntil = 0;
   let mpZones = [];
   let mpZoneSyncAt = 0;
 
@@ -327,6 +332,22 @@ new p5(function(p) {
   let nextPickupAt = 0;
   let pickupScales = 0;
   let pickupFlash = 0;
+  let pickupFlashText = '';
+  let pickupSpawnCount = 0;
+
+  // ── Solo run goals: 100m milestones, new-best pace and run stats ─────
+  let milestonesDone = 0;
+  let milestoneFlash = 0;
+  let milestoneFlashText = '';
+  let milestoneScales = 0;
+  let newBestFlash = 0;
+  let bestComboThisRun = 0;
+  let runBestTarget = 0;
+  let runBestShown = false;
+
+  // What the result screen shows: 'solo', 'daily' or 'multiplayer'.
+  let gameOverKind = null;
+  let runResultShown = false;
 
   // Random 0..1. Uses the seeded generator in the daily challenge.
   function rand() {
@@ -567,7 +588,7 @@ new p5(function(p) {
   function beginFrenzy(data) {
     if (mpFrenzy) return;
     mpFrenzy = true;
-    mpFrenzyBanner = 200; // about 3.3 seconds of banner
+    mpFrenzyBannerUntil = performance.now() + 3300; // about 3.3 seconds of banner
     const durationMs = Number(data && data.durationMs);
     if (durationMs > 0) {
       mpFrenzyLeftMs = durationMs;
@@ -607,12 +628,16 @@ new p5(function(p) {
     gameoverScreen = document.getElementById('gameover-screen');
 
     document.getElementById('start-btn').addEventListener('click', () => startGame(false));
-    document.getElementById('restart-btn').addEventListener('click', () => startGame(false));
+    document.getElementById('restart-btn').addEventListener('click', () => restartFromGameOver());
     document.getElementById('go-home-btn').addEventListener('click', () => {
       gameoverScreen.classList.add('hidden');
       startScreen.classList.remove('hidden');
       multiplayerMode = false;
       multiplayerRunning = false;
+      gameOverKind = null;
+      const rb = document.getElementById('restart-btn');
+      if (rb) rb.textContent = 'Play Again';
+      refreshDailyUI();
     });
     const multiplayerBtn = document.getElementById('multiplayer-btn');
     if (multiplayerBtn) {
@@ -808,17 +833,38 @@ new p5(function(p) {
     const pauseRestart = document.getElementById('pause-restart');
     const pauseHome = document.getElementById('pause-home');
     if (pauseResume) pauseResume.addEventListener('click', () => { paused = false; pauseScreen.classList.add('hidden'); });
-    if (pauseRestart) pauseRestart.addEventListener('click', () => { paused = false; pauseScreen.classList.add('hidden'); startGame(false); });
-    if (pauseHome) pauseHome.addEventListener('click', () => { paused = false; pauseScreen.classList.add('hidden'); gameoverScreen.classList.add('hidden'); startScreen.classList.remove('hidden'); });
+    if (pauseRestart) pauseRestart.addEventListener('click', () => { paused = false; pauseScreen.classList.add('hidden'); startGame(false, { daily: dailyMode }); });
+    if (pauseHome) pauseHome.addEventListener('click', () => {
+      // Leaving a run must stop it. Otherwise the lizard keeps running (and
+      // can die) behind the start screen.
+      paused = false;
+      pausedByOrientation = false;
+      gameRunning = false;
+      pauseScreen.classList.add('hidden');
+      gameoverScreen.classList.add('hidden');
+      startScreen.classList.remove('hidden');
+      setMobileControlsVisible(false);
+      refreshDailyUI();
+    });
+    // Pause a solo run when the tab is hidden, so the player does not come
+    // back to a dead lizard after switching tabs or apps.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'hidden') return;
+      if (!gameRunning || multiplayerRunning || paused) return;
+      paused = true;
+      keys = {};
+      if (pauseScreen) pauseScreen.classList.remove('hidden');
+    });
 
     // Toggle pause with Escape or P (single-player only)
     window.addEventListener('keydown', (ev) => {
       // Quick restart from the result screen (not while typing).
       if (!gameRunning && gameoverScreen && !gameoverScreen.classList.contains('hidden') &&
+          (gameOverKind === 'solo' || gameOverKind === 'daily') &&
           (ev.key === 'Enter' || ev.key === 'r' || ev.key === 'R') &&
           !(ev.target && /INPUT|TEXTAREA/.test(ev.target.tagName))) {
         ev.preventDefault();
-        startGame(false);
+        startGame(false, { daily: gameOverKind === 'daily' });
         return;
       }
       if (ev.key === 'F3') {
@@ -830,6 +876,7 @@ new p5(function(p) {
         // Only pause a live single-player run (not multiplayer, menus or game over).
         if (multiplayerRunning || !gameRunning) return;
         paused = !paused;
+        if (paused) keys = {};
         if (pauseScreen) pauseScreen.classList.toggle('hidden', !paused);
         ev.preventDefault();
       }
@@ -1033,6 +1080,11 @@ new p5(function(p) {
     requestMobileLandscape();
     startScreen.classList.add('hidden');
     gameoverScreen.classList.add('hidden');
+    gameOverKind = null;
+    runResultShown = false;
+    const restartBtnEl = document.getElementById('restart-btn');
+    if (restartBtnEl) restartBtnEl.textContent = 'Play Again';
+    document.getElementById('go-details')?.classList.add('hidden');
 
     const powerup = window.LR.equipped.powerup;
     multiplayerMode = isMultiplayer;
@@ -1040,6 +1092,7 @@ new p5(function(p) {
     mpPredatorAlert = '';
     paused = false;
     pausedByOrientation = false;
+    keys = {};
     setMobileControlsVisible(true);
 
     tuatara = {
@@ -1069,16 +1122,35 @@ new p5(function(p) {
     pickups       = [];
     mpZones       = [];
     mpFrenzy      = false;
-    mpFrenzyBanner = 0;
+    mpFrenzyBannerUntil = 0;
     mpClockAt     = 0;
     mpTimeLeftMs  = isMultiplayer ? mpMatchDurationMs : 0;
     mpFrenzyLeftMs = 0;
     comboCount    = 0;
     comboTimer    = 0;
     comboFlash    = 0;
+    bestComboThisRun = 0;
     pickupScales  = 0;
     pickupFlash   = 0;
+    pickupFlashText = '';
+    pickupSpawnCount = 0;
     nextPickupAt  = 60 * 14 + Math.floor(rand() * 60 * 10);
+    milestonesDone = 0;
+    milestoneFlash = 0;
+    milestoneFlashText = '';
+    milestoneScales = 0;
+    newBestFlash  = 0;
+    runBestShown  = false;
+    runBestTarget = 0;
+    if (!isMultiplayer) {
+      if (dailyMode) {
+        const dailyRec = readStored(DAILY_KEY, null);
+        const today = getLocalDateKey();
+        runBestTarget = (dailyRec && dailyRec.date === today) ? (Number(dailyRec.best) || 0) : 0;
+      } else {
+        runBestTarget = Math.max(Number(window.LR?.best || 0), Number(window.currentUser?.bestScore || 0));
+      }
+    }
     score         = 0;
     earnedThisRun = 0;
     temp          = TEMP_START;
@@ -1095,12 +1167,32 @@ new p5(function(p) {
     }
     shieldActive   = tuatara.shieldHits > 0;
     gameRunning    = true;
+    window.fbTrack?.('run_start', { mode: isMultiplayer ? 'multiplayer' : (dailyMode ? 'daily' : 'solo') });
 
     // Solo thermal zones are simulated on the client; in multiplayer the
     // server owns temperature and sends its own zones.
     if (!isMultiplayer) {
       for (let i = 0; i < 6; i++) spawnZone(W + i * Math.round(220 * scaleX));
     }
+  }
+
+  // The big button on the result screen. It repeats a daily run, starts a
+  // fresh solo run, or opens the multiplayer screen after an online match.
+  function restartFromGameOver() {
+    if (gameOverKind === 'multiplayer') {
+      gameoverScreen.classList.add('hidden');
+      startScreen.classList.remove('hidden');
+      multiplayerMode = false;
+      multiplayerRunning = false;
+      gameOverKind = null;
+      const rb = document.getElementById('restart-btn');
+      if (rb) rb.textContent = 'Play Again';
+      // Close the finished match's socket before reopening the lobby screen.
+      window.multiplayer?.disconnect?.();
+      window.multiplayer?.show?.();
+      return;
+    }
+    startGame(false, { daily: gameOverKind === 'daily' });
   }
 
   function drawMultiplayerPlayers() {
@@ -1135,11 +1227,23 @@ new p5(function(p) {
       p.noStroke();
       p.fill(alive ? 205 : 120, alive ? 90 : 90, alive ? 90 : 90, alpha);
       p.ellipse(0, 0, 40 * sc, 20 * sc);
+      // Show the opponent's body temperature above their name. It tells you
+      // when they are close to overheating or freezing.
+      const oppTemp = Number(pl.temp);
+      let tempCol = [255, 235, 160];
+      if (Number.isFinite(oppTemp)) {
+        if (oppTemp > TEMP_SAFE_HI) tempCol = [255, 160, 95];
+        else if (oppTemp < TEMP_SAFE_LO) tempCol = [140, 195, 255];
+        else tempCol = [165, 235, 165];
+      }
+      p.fill(tempCol[0], tempCol[1], tempCol[2], alpha);
+      p.textSize(Math.max(9, 10 * sc));
+      p.textAlign(p.CENTER, p.CENTER);
+      p.text(Number.isFinite(oppTemp) ? oppTemp.toFixed(0) + '°C' : '', 0, -30 * sc);
       p.fill(255, alpha);
       p.textSize(Math.max(10, 12 * sc));
-      p.textAlign(p.CENTER, p.CENTER);
       const display = pl.username || 'Opponent';
-      p.text(alive ? display : display + ' 💀', 0, -16 * sc);
+      p.text(alive ? display : display + ' 💀', 0, -17 * sc);
       p.pop();
     });
 
@@ -1246,6 +1350,24 @@ new p5(function(p) {
 
     framesSurvived++;
     score = Math.floor(framesSurvived / 60 * 10) + bonusPoints;
+
+    // 100m milestones pay +2 scales each, with a short popup and sound.
+    const milestonesNow = window.LRRewards.milestonesReached(score);
+    if (milestonesNow > milestonesDone) {
+      const gained = milestonesNow - milestonesDone;
+      const perMilestone = window.LRRewards.MILESTONE_SCALES;
+      milestonesDone = milestonesNow;
+      milestoneScales += gained * perMilestone;
+      milestoneFlash = 80;
+      milestoneFlashText = `${milestonesNow * 100}m! +${gained * perMilestone} \ud83e\udd8e`;
+      window.LRAudio?.play('milestone');
+    }
+    // Tell the player once when they run past their old best.
+    if (!runBestShown && runBestTarget > 0 && score > runBestTarget) {
+      runBestShown = true;
+      newBestFlash = 120;
+      window.LRAudio?.play('best');
+    }
 
     const hoarder = window.LR.equipped.powerup === 'hoarder';
     earnedThisRun = Math.floor(score / 10) * (hoarder ? 2 : 1);
@@ -1437,6 +1559,8 @@ new p5(function(p) {
 
     if (comboFlash > 0) comboFlash--;
     if (pickupFlash > 0) pickupFlash--;
+    if (milestoneFlash > 0) milestoneFlash--;
+    if (newBestFlash > 0) newBestFlash--;
     if (tuatara.shieldFlash > 0) tuatara.shieldFlash--;
 
     if (!multiplayerRunning) {
@@ -1453,6 +1577,7 @@ new p5(function(p) {
             comboCount = comboTimer > 0 ? comboCount + 1 : 1;
             comboTimer = 150;
             comboFlash = 45;
+            if (comboCount > bestComboThisRun) bestComboThisRun = comboCount;
             bonusPoints += Math.min(25, 5 * comboCount);
             window.LRAudio?.play('bonus');
           }
@@ -1495,10 +1620,20 @@ new p5(function(p) {
                     tuatara.y + pad < pu.yBot;
         if (hit) {
           pickups.splice(i, 1);
-          pickupScales += 5;
-          bonusPoints += 25;
+          const reward = window.LRRewards.pickupReward(pu.type);
+          let label = reward.label;
+          if (reward.shieldHits > 0) {
+            const before = tuatara.shieldHits || 0;
+            tuatara.shieldHits = window.LRRewards.clampShieldHits(before, reward.shieldHits);
+            shieldActive = tuatara.shieldHits > 0;
+            tuatara.shieldFlash = 45;
+            if (tuatara.shieldHits === before) label = 'Shield full';
+          }
+          pickupScales += reward.scales || 0;
+          bonusPoints += reward.points || 0;
           pickupFlash = 45;
-          window.LRAudio?.play('bonus');
+          pickupFlashText = label;
+          window.LRAudio?.play(reward.sound || 'bonus');
         }
       }
     }
@@ -1542,9 +1677,11 @@ new p5(function(p) {
   }
 
   function spawnPickup() {
+    const type = window.LRRewards.pickupTypeForIndex(pickupSpawnCount);
+    pickupSpawnCount++;
     const lane = Math.floor(rand() * LANE_COUNT);
     pickups.push({
-      type: 'goldscale',
+      type,
       x: W + 20,
       w: Math.round(26 * sc),
       yTop: LANE_TOP + lane * LANE_H + Math.round(6 * sc),
@@ -1646,6 +1783,30 @@ new p5(function(p) {
       const bob = Math.sin(pu.anim) * 2 * sc;
       const r = Math.max(8, 11 * sc);
       p.noStroke();
+      if (pu.type === 'shield') {
+        // Blue shield pickup: a glowing hexagon with a bright core.
+        p.fill(80, 170, 255, 55 + Math.sin(pu.anim * 1.7) * 25);
+        p.ellipse(cx, cy + bob, r * 2.7, r * 2.7);
+        p.fill(60, 140, 230);
+        p.beginShape();
+        for (let i = 0; i < 6; i++) {
+          const ang = Math.PI / 6 + i * (Math.PI / 3);
+          p.vertex(cx + Math.cos(ang) * r, cy + bob + Math.sin(ang) * r);
+        }
+        p.endShape(p.CLOSE);
+        p.fill(190, 235, 255);
+        p.ellipse(cx, cy + bob, r * 0.8, r * 0.8);
+        p.noFill();
+        p.stroke(220, 245, 255, 190);
+        p.strokeWeight(Math.max(1, 1.4 * sc));
+        p.ellipse(cx, cy + bob, r * 1.55, r * 1.55);
+        p.noStroke();
+        p.fill(190, 230, 255, 225);
+        p.textSize(Math.max(8, 7.5 * sc));
+        p.textAlign(p.CENTER);
+        p.text('SHIELD', cx, pu.yTop - 3 * sc);
+        continue;
+      }
       p.fill(255, 215, 70, 55 + Math.sin(pu.anim * 1.7) * 25);
       p.ellipse(cx, cy + bob, r * 2.6, r * 2.6);
       p.fill(255, 205, 45);
@@ -2034,8 +2195,19 @@ new p5(function(p) {
     const pillY = Math.round(((LANE_TOP - 2) - (pillH * 2 + pillGap)) / 2);
     const pingValue = Math.round(mpLatency || mpPingAverage || 0);
     drawHudPill(pillX, pillY, pillW, pillH, 'PING ' + pingValue + ' ms', p.color(238, 244, 230));
-    const playerCount = Object.keys(mpPlayers || {}).length || 2;
-    drawHudPill(pillX, pillY + pillH + pillGap, pillW, pillH, 'PLAYERS ' + playerCount, p.color(190, 205, 185));
+    // Scores rise at the same rate for both live players, so the useful race
+    // information is the rival's temperature: are they close to a death?
+    const oppEntry = Object.entries(mpPlayers || {}).find(([id]) => id !== mpMyId);
+    const oppTemp = oppEntry ? Number(oppEntry[1]?.temp) : NaN;
+    let rivalLabel = 'WAITING';
+    let rivalColor = p.color(190, 205, 185);
+    if (oppEntry && Number.isFinite(oppTemp)) {
+      rivalLabel = 'RIVAL ' + oppTemp.toFixed(0) + (pillW < 96 ? '°' : '°C');
+      if (oppTemp > TEMP_SAFE_HI) rivalColor = p.color(255, 170, 110);
+      else if (oppTemp < TEMP_SAFE_LO) rivalColor = p.color(140, 195, 255);
+      else rivalColor = p.color(180, 230, 175);
+    }
+    drawHudPill(pillX, pillY + pillH + pillGap, pillW, pillH, rivalLabel, rivalColor);
 
     // Frenzy overtime visuals: warm tint, pulsing red frame and a big banner.
     if (mpFrenzy) {
@@ -2049,9 +2221,9 @@ new p5(function(p) {
       p.rect(2, 2, W - 4, H - 4);
       p.noStroke();
     }
-    if (mpFrenzyBanner > 0) {
-      mpFrenzyBanner--;
-      const fade = Math.min(1, mpFrenzyBanner / 45);
+    const frenzyBannerLeft = mpFrenzyBannerUntil - performance.now();
+    if (mpFrenzy && frenzyBannerLeft > 0) {
+      const fade = Math.min(1, frenzyBannerLeft / 750);
       p.textAlign(p.CENTER, p.CENTER);
       p.textStyle(p.BOLD);
       p.fill(255, 80, 50, Math.round(240 * fade));
@@ -2188,14 +2360,39 @@ new p5(function(p) {
       p.textAlign(p.CENTER, p.BASELINE);
       p.textSize(Math.max(9, Math.round(11 * sy)));
       p.textStyle(p.BOLD);
-      p.fill(255, 236, 140, Math.round(255 * fade));
-      p.text('+5 scales', tuatara.x + tuatara.w / 2, tuatara.y - 28 * sc);
+      if (pickupFlashText === '+1 shield' || pickupFlashText === 'Shield full') {
+        p.fill(160, 225, 255, Math.round(255 * fade));
+      } else {
+        p.fill(255, 236, 140, Math.round(255 * fade));
+      }
+      p.text(pickupFlashText || '+5 scales', tuatara.x + tuatara.w / 2, tuatara.y - 28 * sc);
+      p.textStyle(p.NORMAL);
+    }
+
+    // Distance milestones and the new-best moment, both in solo runs.
+    if (milestoneFlash > 0 && milestoneFlashText) {
+      const fade = Math.min(1, milestoneFlash / 20);
+      p.textAlign(p.CENTER, p.BASELINE);
+      p.textStyle(p.BOLD);
+      p.textSize(Math.max(12, Math.round(18 * sy)));
+      p.fill(255, 222, 110, Math.round(255 * fade));
+      p.text(milestoneFlashText, cx, LANE_TOP + Math.round(26 * sy));
+      p.textStyle(p.NORMAL);
+    }
+    if (newBestFlash > 0) {
+      const fade = Math.min(1, newBestFlash / 30);
+      p.textAlign(p.CENTER, p.BASELINE);
+      p.textStyle(p.BOLD);
+      p.textSize(Math.max(11, Math.round(14 * sy)));
+      p.fill(150, 235, 160, Math.round(255 * fade));
+      p.text(dailyMode ? 'NEW DAILY BEST!' : 'NEW BEST!', cx, LANE_TOP + Math.round(50 * sy));
       p.textStyle(p.NORMAL);
     }
   }
 
   // ── Death ─────────────────────────────────────────────────────────
   function checkDeath() {
+    if (!gameRunning) return;
     if (temp >= TEMP_MAX || temp <= TEMP_MIN) {
       const eq = window.LR.equipped;
       if (eq.powerup === 'secondwind' && !tuatara.usedSecondWind) {
@@ -2210,10 +2407,14 @@ new p5(function(p) {
   }
 
   async function triggerDeath(title, reason, mpResult = null) {
+    // A run must pay out and show its result screen only once.
+    if (runResultShown) return;
+    runResultShown = true;
     console.log('[GAME] triggerDeath', { title, reason, score, earnedThisRun, multiplayerMode });
     gameRunning = false;
     setMobileControlsVisible(false);
     window.LRAudio?.play(String(title || '').includes('Victory') ? 'best' : 'death');
+    const restartBtnEl = document.getElementById('restart-btn');
 
     // ── Multiplayer: server is authoritative. Stats/leaderboard were already
     // recorded server-side (stats.js). Never touch single-player scales or
@@ -2233,9 +2434,19 @@ new p5(function(p) {
         ? `${opponent.username || 'Opponent'}: ${Math.floor(opponent.score || 0)}m`
         : '—';
       document.getElementById('go-icon').textContent   = title.includes('Victory') ? '🏆' : '💀';
+      gameOverKind = 'multiplayer';
+      if (restartBtnEl) restartBtnEl.textContent = 'New Match';
+      window.fbTrack?.('multiplayer_match_end', {
+        mode: mpResult.mode || 'casual',
+        result: title,
+        reason: mpResult.reason || 'unknown',
+        score: me ? Math.floor(Number(me.score) || 0) : Math.floor(Number(score) || 0),
+        won: title.includes('Victory')
+      });
 
       document.getElementById('go-lb-msg').classList.add('hidden');
       document.getElementById('go-daily-msg')?.classList.add('hidden');
+      document.getElementById('go-details')?.classList.add('hidden');
       gameoverScreen.classList.remove('hidden');
 
       document.getElementById('go-store-btn').onclick = () => {
@@ -2256,6 +2467,7 @@ new p5(function(p) {
       if (dailyMode) {
         const today = getLocalDateKey();
         const saved = readStored(DAILY_KEY, null);
+        const prevDailyBest = (saved && saved.date === today) ? (Number(saved.best) || 0) : 0;
         let streak = 1;
         let best = score;
         if (saved && saved.date === today) {
@@ -2265,6 +2477,7 @@ new p5(function(p) {
           streak = (Number(saved.streak) || 0) + 1;
         }
         writeStored(DAILY_KEY, { date: today, best, streak });
+        if (prevDailyBest > 0 && score > prevDailyBest) extraLines.push('🎉 New daily best!');
         extraLines.push(`📅 Daily best: ${best}m · streak ${streak} day(s)`);
       }
       const ms = loadMissionState();
@@ -2281,10 +2494,13 @@ new p5(function(p) {
       if (pickupScales > 0) {
         extraLines.push(`\u2728 Golden scales: +${pickupScales} \ud83e\udd8e`);
       }
+      if (milestoneScales > 0) {
+        extraLines.push(`\ud83c\udfc1 Milestones: +${milestoneScales} \ud83e\udd8e`);
+      }
       writeStored(MISSIONS_KEY, ms);
     } catch (e) {}
 
-    const totalEarned = earnedThisRun + bonusScales + pickupScales;
+    const totalEarned = earnedThisRun + bonusScales + pickupScales + milestoneScales;
     window.LR.scales += totalEarned;
     if (score > window.LR.best) window.LR.best = score;
     saveData();
@@ -2298,6 +2514,21 @@ new p5(function(p) {
     document.getElementById('go-best').textContent   = window.LR.best + 'm';
     document.getElementById('go-icon').textContent   =
       title.includes('Hot') ? '🔥' : title.includes('Cold') ? '🧊' : '🐀';
+    gameOverKind = dailyMode ? 'daily' : 'solo';
+    if (restartBtnEl) restartBtnEl.textContent = dailyMode ? 'Play Daily Again' : 'Play Again';
+    const detailsEl = document.getElementById('go-details');
+    if (detailsEl) {
+      detailsEl.textContent = `Dodged ${dodgesThisRun} hazard${dodgesThisRun === 1 ? '' : 's'} · Best combo x${bestComboThisRun} · ${Math.floor(greenFrames / 60)}s in green`;
+      detailsEl.classList.remove('hidden');
+    }
+    window.fbTrack?.('run_end', {
+      mode: dailyMode ? 'daily' : 'solo',
+      score: Math.floor(score),
+      cause: title,
+      duration_s: Math.round(framesSurvived / 60),
+      dodges: dodgesThisRun,
+      new_best: score > prevBest
+    });
 
     document.getElementById('start-scales').textContent = window.LR.scales;
 

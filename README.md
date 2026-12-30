@@ -11,7 +11,12 @@ Play at [lizardrunner.xyz](https://lizardrunner.xyz/). It runs on desktop and on
 - Multiplayer: casual matches (bots fill an empty seat) and human-only ranked matches with an Elo rating.
 - Multiplayer Frenzy overtime: when the 5-minute match clock ends, hazards get faster and denser, thermal zones hit harder and score doubles for up to 45 seconds.
 - Solo dodge combo: chain close passes for up to +25 points each. Golden scales appear now and then for +5 scales and +25 points.
+- Solo goals: every 100m milestone pays +2 scales, a "NEW BEST!" popup ("NEW DAILY BEST!" in daily runs) marks the moment you pass your old mark, and the result screen shows dodges, best combo and time in the green zone.
+- Blue shield pickups: one in every three pickups is a blue shield that adds one shield hit (up to 2).
+- Daily runs can be replayed as daily with the Play Daily Again button. After a multiplayer match, New Match returns to the multiplayer screen.
+- Auto-pause when the tab is hidden during a solo run, and a quick control list on the pause screen.
 - Store: skins, trails, hats and perks bought with scales.
+- Analytics events: optional runs, results, logins, store purchases and multiplayer queue joins go to Firebase Analytics (never in the Newgrounds build).
 - Hide control hints option for players who know the keys.
 - Newgrounds build: solo play offline, no ads, no accounts, casual multiplayer on demand.
 
@@ -35,6 +40,7 @@ Play at [lizardrunner.xyz](https://lizardrunner.xyz/). It runs on desktop and on
 - `serverManager.js` — server health checks, latency choice and failover
 - `store.js` — store items and purchases
 - `authMessages.js` — plain-language login, register and reset messages
+- `rewards.js` — pure solo reward helpers (milestones, pickup order, shield cap)
 - `audio.js` — Web Audio sound effects (no audio files)
 - `leaderboard.js`, `multiplayerRender.js`, `monitor.js` — leaderboard UI, opponent layout, error reporting
 - `lizardserver/` — authoritative Socket.IO match server, bots, matchmaking and tests

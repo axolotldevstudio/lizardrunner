@@ -84,7 +84,7 @@ if (/lizardrunner\.xyz/i.test(html)) throw new Error('Newgrounds build still men
 if (/adsbygoogle|googlesyndication|googletagmanager|firebase/i.test(html)) {
   throw new Error('Newgrounds build still references an online service in index.html');
 }
-for (const needed of ['socket.io.min.js', 'p5.min.js', 'serverConfig.js', 'serverManager.js', 'socketOptions.js', 'multiplayer.js']) {
+for (const needed of ['socket.io.min.js', 'p5.min.js', 'serverConfig.js', 'serverManager.js', 'socketOptions.js', 'multiplayer.js', 'rewards.js']) {
   if (!html.includes(needed)) throw new Error(`Newgrounds build is missing ${needed} in index.html`);
 }
 for (const dropped of ['firebase.js', 'monitor.js', 'leaderboard.js', 'premiumStore.js']) {
@@ -106,7 +106,7 @@ write('style.css', css);
 // ── 3. Game files ────────────────────────────────────────────────────
 for (const file of [
   'serverConfig.js', 'config.js', 'serverManager.js', 'socketOptions.js',
-  'multiplayerRender.js', 'multiplayer.js', 'audio.js', 'store.js', 'authMessages.js', 'game.js', 'favicon.svg'
+  'multiplayerRender.js', 'multiplayer.js', 'audio.js', 'store.js', 'authMessages.js', 'rewards.js', 'game.js', 'favicon.svg'
 ]) {
   write(file, read(file));
 }

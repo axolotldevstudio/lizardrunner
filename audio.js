@@ -57,6 +57,14 @@
     jump:   () => tone({ from: 380, to: 700, dur: 0.12, type: 'sine',     gain: 0.06 }),
     hit:    () => tone({ from: 200, to: 60,  dur: 0.20, type: 'square',   gain: 0.07 }),
     bonus:  () => tone({ from: 660, to: 880, dur: 0.09, type: 'triangle', gain: 0.05 }),
+    milestone: () => {
+      tone({ from: 520, to: 660, dur: 0.09, type: 'triangle', gain: 0.055 });
+      setTimeout(() => tone({ from: 660, to: 880, dur: 0.14, type: 'triangle', gain: 0.055 }), 90);
+    },
+    shield: () => {
+      tone({ from: 300, to: 640, dur: 0.12, type: 'sine', gain: 0.06 });
+      setTimeout(() => tone({ from: 520, to: 980, dur: 0.18, type: 'sine', gain: 0.05 }), 100);
+    },
     best:   () => {
       tone({ from: 520, to: 780, dur: 0.12, type: 'triangle', gain: 0.06 });
       setTimeout(() => tone({ from: 780, to: 1040, dur: 0.18, type: 'triangle', gain: 0.06 }), 120);
