@@ -12,6 +12,13 @@ const {
   MATCH_MAX_DURATION_MS,
   FRENZY_MAX_DURATION_MS,
   FRENZY_SCORE_MULTIPLIER,
+  FRENZY_ZONE_COOLDOWN_MIN_TICKS,
+  FRENZY_ZONE_COOLDOWN_MAX_TICKS,
+  FRENZY_ZONE_HEAT_MULTIPLIER,
+  FRENZY_ZONE_MAX_CONCURRENT,
+  FRENZY_OBSTACLE_TRAVEL_MULTIPLIER,
+  FRENZY_OBSTACLE_SPAWN_BASE,
+  FRENZY_OBSTACLE_SPAWN_RAMP,
   ATTACK_RANGE,
   MAX_ATTACK_COOLDOWN,
   MAX_PREDATOR_DELAY,
@@ -132,8 +139,10 @@ class Match {
   }
 
   getObstacleTravelTicks() {
-    // Frenzy hazards move faster: about 35% less travel time than normal.
-    return this.frenzy ? Math.max(20, Math.round(OBSTACLE_TRAVEL_TICKS * 0.65)) : OBSTACLE_TRAVEL_TICKS;
+    // Frenzy hazards move faster: less travel time than normal.
+    return this.frenzy
+      ? Math.max(20, Math.round(OBSTACLE_TRAVEL_TICKS * FRENZY_OBSTACLE_TRAVEL_MULTIPLIER))
+      : OBSTACLE_TRAVEL_TICKS;
   }
 
   startFrenzy() {
@@ -272,6 +281,8 @@ class Match {
       this.zoneSpawnCooldown -= 1;
       return;
     }
+    // Cap Frenzy zones so they never cover every lane for long.
+    if (this.frenzy && this.zones.length >= FRENZY_ZONE_MAX_CONCURRENT) return;
 
     const laneA = Math.floor(Math.random() * LANE_COUNT);
     const laneB = Math.min(laneA + Math.floor(Math.random() * 2) + 1, LANE_COUNT - 1);
@@ -279,7 +290,7 @@ class Match {
     const type = types[Math.floor(Math.random() * types.length)];
     const baseRates = { sun: 0.055, dappled: 0.018, shade: -0.022, deepshade: -0.04 };
     // Frenzy zones hit harder and arrive more often.
-    const mult = this.frenzy ? 1.3 : 1;
+    const mult = this.frenzy ? FRENZY_ZONE_HEAT_MULTIPLIER : 1;
     const rates = {
       sun: baseRates.sun * mult,
       dappled: baseRates.dappled * mult,
@@ -298,7 +309,7 @@ class Match {
     });
 
     this.zoneSpawnCooldown = this.frenzy
-      ? Math.floor(Math.random() * 45) + 35
+      ? Math.floor(Math.random() * (FRENZY_ZONE_COOLDOWN_MAX_TICKS - FRENZY_ZONE_COOLDOWN_MIN_TICKS + 1)) + FRENZY_ZONE_COOLDOWN_MIN_TICKS
       : Math.floor(Math.random() * 130) + 110;
   }
 
@@ -313,7 +324,7 @@ class Match {
   // ── Environment hazards ─────────────────────────────────────────────
   maybeSpawnObstacle() {
     if (this.frame < OBSTACLE_WARMUP_TICKS) return;
-    const maxConcurrent = this.frenzy ? Math.max(OBSTACLE_MAX_CONCURRENT, 12) : OBSTACLE_MAX_CONCURRENT;
+    const maxConcurrent = this.frenzy ? Math.max(OBSTACLE_MAX_CONCURRENT, 10) : OBSTACLE_MAX_CONCURRENT;
     if (this.obstacles.length >= maxConcurrent) return;
 
     let spawnChance;
@@ -321,7 +332,7 @@ class Match {
     if (this.frenzy) {
       // Frenzy: hazards come fast and get even denser as overtime runs on.
       const t = clamp((Date.now() - (this.frenzyStartedAt || Date.now())) / FRENZY_MAX_DURATION_MS, 0, 1);
-      spawnChance = 0.12 + t * 0.12;
+      spawnChance = FRENZY_OBSTACLE_SPAWN_BASE + t * FRENZY_OBSTACLE_SPAWN_RAMP;
       types = ['rat', 'stoat', 'cat', 'cat'];
     } else {
       // Spawn probability ramps up the longer the match runs, mirroring the

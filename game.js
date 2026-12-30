@@ -382,6 +382,9 @@ new p5(function(p) {
     if (Array.isArray(obstacles)) {
       obstacles.forEach(o => { o.yTop = mapY(o.yTop); o.yBot = mapY(o.yBot); o.x *= xRatio; o.w = Math.max(8, o.w * sRatio); });
     }
+    if (Array.isArray(pickups)) {
+      pickups.forEach(pu => { pu.yTop = mapY(pu.yTop); pu.yBot = mapY(pu.yBot); pu.x *= xRatio; pu.w = Math.max(8, pu.w * sRatio); });
+    }
     if (Array.isArray(particles)) {
       particles.forEach(pt => { pt.y = mapY(pt.y); pt.x *= xRatio; });
     }
@@ -561,10 +564,15 @@ new p5(function(p) {
   }
 
 
-  function beginFrenzy() {
+  function beginFrenzy(data) {
     if (mpFrenzy) return;
     mpFrenzy = true;
     mpFrenzyBanner = 200; // about 3.3 seconds of banner
+    const durationMs = Number(data && data.durationMs);
+    if (durationMs > 0) {
+      mpFrenzyLeftMs = durationMs;
+      mpClockAt = performance.now();
+    }
     window.LRAudio?.play('frenzy');
   }
 
@@ -762,9 +770,9 @@ new p5(function(p) {
       setTimeout(() => { mpPredatorAlert = ''; }, 2200);
     };
 
-    window.onMultiplayerFrenzyStart = () => {
+    window.onMultiplayerFrenzyStart = (data) => {
       if (!multiplayerRunning) return;
-      beginFrenzy();
+      beginFrenzy(data);
     };
 
     // Receive server-ranked ELO payloads and display them on gameover
@@ -1088,7 +1096,11 @@ new p5(function(p) {
     shieldActive   = tuatara.shieldHits > 0;
     gameRunning    = true;
 
-    for (let i = 0; i < 6; i++) spawnZone(W + i * Math.round(220 * scaleX));
+    // Solo thermal zones are simulated on the client; in multiplayer the
+    // server owns temperature and sends its own zones.
+    if (!isMultiplayer) {
+      for (let i = 0; i < 6; i++) spawnZone(W + i * Math.round(220 * scaleX));
+    }
   }
 
   function drawMultiplayerPlayers() {

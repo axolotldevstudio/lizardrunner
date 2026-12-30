@@ -1,8 +1,13 @@
 const Match = require('../game');
 const Player = require('../player');
+const { Bot } = require('../bot');
 const {
+  TICK_MS,
   MATCH_MAX_DURATION_MS,
   FRENZY_MAX_DURATION_MS,
+  FRENZY_ZONE_COOLDOWN_MIN_TICKS,
+  FRENZY_ZONE_COOLDOWN_MAX_TICKS,
+  FRENZY_ZONE_MAX_CONCURRENT,
   OBSTACLE_TRAVEL_TICKS,
   TEMP_START
 } = require('../constants');
@@ -134,6 +139,84 @@ describe('frenzy overtime', () => {
     a.temp = TEMP_START;
     match.tick();
     expect(a.temp).toBeGreaterThan(TEMP_START + 0.03);
+  });
+
+  test('frenzy keeps zones capped and spawns them within the tuned cooldown range', () => {
+    const { match } = makeMatch();
+    match.frenzy = true;
+    match.zones = new Array(FRENZY_ZONE_MAX_CONCURRENT).fill(null).map((_, i) => ({
+      id: i, type: 'shade', x: 500, w: 120, yTop: 0, yBot: 200, heatRate: -0.02
+    }));
+    match.zoneSpawnCooldown = 0;
+    match.maybeSpawnZone();
+    expect(match.zones.length).toBe(FRENZY_ZONE_MAX_CONCURRENT);
+
+    match.zones = [];
+    match.zoneSpawnCooldown = 0;
+    const originalRandom = Math.random;
+    Math.random = () => 0.999;
+    try {
+      match.maybeSpawnZone();
+    } finally {
+      Math.random = originalRandom;
+    }
+    expect(match.zones.length).toBe(1);
+    expect(match.zoneSpawnCooldown).toBeGreaterThanOrEqual(FRENZY_ZONE_COOLDOWN_MIN_TICKS);
+    expect(match.zoneSpawnCooldown).toBeLessThanOrEqual(FRENZY_ZONE_COOLDOWN_MAX_TICKS);
+  });
+
+  test('hard bots can play a full match through Frenzy to a shared frenzyTimeout win', () => {
+    // Deterministic run: seeded random + fake clock so the whole 5:45 match
+    // plays out in a few milliseconds.
+    let seed = 7919;
+    const seeded = () => {
+      seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const originalRandom = Math.random;
+    const originalNow = Date.now;
+    let now = 1700000000000;
+    Math.random = seeded;
+    Date.now = () => now;
+    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const io = makeIo();
+      const a = new Bot('Alpha', 'hard', seeded);
+      const b = new Bot('Beta', 'hard', seeded);
+      const match = new Match(io, [a, b], () => {});
+      const events = [];
+      const originalBroadcast = match.broadcast.bind(match);
+      match.broadcast = (event, payload) => {
+        if (event === 'match_end' || event === 'frenzy_start') {
+          events.push({ event, payload, frame: match.frame });
+        }
+        originalBroadcast(event, payload);
+      };
+      match.state = 'running';
+      match.startedAt = now;
+      a.matchStartTime = now;
+      b.matchStartTime = now;
+      let guard = 0;
+      while (!match.finished && guard++ < 5000) {
+        now += TICK_MS;
+        match.tick();
+      }
+      expect(match.finished).toBe(true);
+      const start = events.find((e) => e.event === 'frenzy_start');
+      const end = events.find((e) => e.event === 'match_end');
+      expect(start).toBeTruthy();
+      expect(end).toBeTruthy();
+      expect(end.payload.reason).toBe('frenzyTimeout');
+      expect(end.payload.frenzy).toBe(true);
+      expect(end.frame - start.frame).toBe(Math.ceil(FRENZY_MAX_DURATION_MS / TICK_MS));
+      expect(end.payload.winnerIds.length).toBe(2);
+    } finally {
+      Math.random = originalRandom;
+      Date.now = originalNow;
+      logSpy.mockRestore();
+    }
   });
 
   test('two overlapping zones in the lane add their heat', () => {

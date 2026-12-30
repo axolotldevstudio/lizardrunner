@@ -69,8 +69,8 @@ class Bot extends Player {
     let rate = 0;
     for (const z of match.zones) {
       if (!z) continue;
-      // Only zones at or near the lizard can change its temperature soon.
-      if (z.x > 140 || z.x + z.w < 40) continue;
+      // Zones at or near the lizard, plus zones about to reach it soon.
+      if (z.x > 240 || z.x + z.w < 40) continue;
       const min = Math.floor(z.yTop / 100);
       const max = Math.floor((z.yBot - 1) / 100);
       if (lane >= min && lane <= max) rate += z.heatRate || 0;
@@ -81,11 +81,43 @@ class Bot extends Player {
     return 0.004;
   }
 
+  // Ticks until the next hazard reaches the lizard in this lane (Infinity if none).
+  laneClearance(match, lane) {
+    let min = Infinity;
+    for (const o of match.obstacles || []) {
+      if (!o || o.lane !== lane) continue;
+      const remaining = (o.travelTicks || OBSTACLE_TRAVEL_TICKS) - (match.frame - o.spawnTick);
+      if (remaining < 0) continue;
+      if (remaining < min) min = remaining;
+    }
+    return min;
+  }
+
+  // Lane with the most room before the next hazard; close and warm lanes win ties.
+  bestDodgeLane(match) {
+    let bestLane = this.lane;
+    let bestScore = -Infinity;
+    for (let lane = 0; lane < LANE_COUNT; lane++) {
+      if (lane === this.lane) continue;
+      const clear = Math.min(this.laneClearance(match, lane), 60);
+      const predicted = this.temp + this.laneHeat(match, lane) * 12;
+      const score = clear * 2 - Math.abs(lane - this.lane) * 2 - Math.abs(predicted - 16) * 0.05;
+      if (score > bestScore) {
+        bestScore = score;
+        bestLane = lane;
+      }
+    }
+    return bestLane;
+  }
+
   // Lane whose temperature after a short look-ahead is closest to a safe 16C.
-  bestThermalLane(match) {
+  // Lanes with a hazard due soon are skipped so the bot never walks back into
+  // a lane it just dodged.
+  bestThermalLane(match, senseTicks = 20) {
     let bestLane = this.lane;
     let bestScore = Infinity;
     for (let lane = 0; lane < LANE_COUNT; lane++) {
+      if (this.laneClearance(match, lane) <= senseTicks) continue;
       const predicted = this.temp + this.laneHeat(match, lane) * 12;
       const score = Math.abs(predicted - 16);
       if (score < bestScore) {
@@ -103,32 +135,27 @@ class Bot extends Player {
     const rng = this.rng;
     const sense = this.profile.senseTicks;
 
-    const obstacleNear = (match.obstacles || []).find((o) => {
-      if (!o || o.lane !== this.lane) return false;
-      const remaining = (o.travelTicks || OBSTACLE_TRAVEL_TICKS) - (match.frame - o.spawnTick);
-      return remaining >= 0 && remaining <= sense;
-    });
-
-    if (obstacleNear && rng() < this.profile.dodgeChance) {
-      const freeLanes = [this.lane - 1, this.lane + 1].filter(
-        (lane) => lane >= 0 && lane < LANE_COUNT && !this.laneDanger(match, lane, sense + 4)
-      );
-      if (freeLanes.length) {
-        freeLanes.sort(
-          (a, b) =>
-            Math.abs(this.temp + this.laneHeat(match, a) * 10 - 16) -
-            Math.abs(this.temp + this.laneHeat(match, b) * 10 - 16)
-        );
-        inputs.push({ type: 'lane', lane: freeLanes[0] });
-        return inputs;
+    // Hazards: when one is due soon in this lane, step toward the lane with
+    // the most room. The bot can move one lane per tick, so it re-checks every
+    // tick and never enters a lane where a hazard arrives on the same tick.
+    const curClear = this.laneClearance(match, this.lane);
+    if (curClear <= sense && rng() < this.profile.dodgeChance) {
+      const target = this.bestDodgeLane(match);
+      if (target !== this.lane) {
+        const step = target > this.lane ? this.lane + 1 : this.lane - 1;
+        if (this.laneClearance(match, step) >= 1) {
+          inputs.push({ type: 'lane', lane: step });
+          return inputs;
+        }
       }
       // Boxed in: jump if the hazard is close, otherwise burrow while it passes.
-      const remaining = (obstacleNear.travelTicks || OBSTACLE_TRAVEL_TICKS) - (match.frame - obstacleNear.spawnTick);
-      if (this.jumpCooldown === 0 && remaining <= 16) {
+      // A full burrow cools by 0.08 * 90 = 7.2 degrees, so only burrow when the
+      // lizard has enough heat to stay above the freeze limit.
+      if (this.jumpCooldown === 0 && curClear <= 16) {
         inputs.push({ type: 'jump' });
         return inputs;
       }
-      if (this.burrowCooldown === 0 && remaining <= 70) {
+      if (this.burrowCooldown === 0 && curClear <= 70 && this.temp > 16.5) {
         inputs.push({ type: 'burrow' });
         return inputs;
       }
@@ -146,11 +173,15 @@ class Bot extends Player {
       inputs.push({ type: 'burst' });
     }
 
-    // Thermal positioning: step toward the lane with the best temperature.
+    // Thermal positioning: step toward the lane with the best temperature,
+    // but never step into a lane where a hazard arrives on the next ticks.
     if (rng() < this.profile.moveChance && !this.inBurrow) {
-      const target = this.bestThermalLane(match);
+      const target = this.bestThermalLane(match, sense);
       if (target !== this.lane) {
-        inputs.push({ type: 'lane', lane: target > this.lane ? this.lane + 1 : this.lane - 1 });
+        const step = target > this.lane ? this.lane + 1 : this.lane - 1;
+        if (this.laneClearance(match, step) > 3) {
+          inputs.push({ type: 'lane', lane: step });
+        }
       }
     }
     return inputs;

@@ -17,6 +17,16 @@ const MATCH_MAX_DURATION_MS = Number(process.env.MATCH_MAX_DURATION_MS) || 5 * 6
 // until the frenzy clock runs out or one lizard is left.
 const FRENZY_MAX_DURATION_MS = Number(process.env.FRENZY_MAX_DURATION_MS) || 45 * 1000;
 const FRENZY_SCORE_MULTIPLIER = 2;
+// Frenzy hazard tuning: zones spawn more often (but a cap stops them piling
+// over every lane) and hit a little harder; hazards move faster and spawn
+// denser. All are env-overridable so the balance can be tuned in simulation.
+const FRENZY_ZONE_COOLDOWN_MIN_TICKS = Number(process.env.FRENZY_ZONE_COOLDOWN_MIN_TICKS) || 70;
+const FRENZY_ZONE_COOLDOWN_MAX_TICKS = Number(process.env.FRENZY_ZONE_COOLDOWN_MAX_TICKS) || 130;
+const FRENZY_ZONE_HEAT_MULTIPLIER = Number(process.env.FRENZY_ZONE_HEAT_MULTIPLIER) || 1.15;
+const FRENZY_ZONE_MAX_CONCURRENT = Number(process.env.FRENZY_ZONE_MAX_CONCURRENT) || 5;
+const FRENZY_OBSTACLE_TRAVEL_MULTIPLIER = Number(process.env.FRENZY_OBSTACLE_TRAVEL_MULTIPLIER) || 0.7;
+const FRENZY_OBSTACLE_SPAWN_BASE = Number(process.env.FRENZY_OBSTACLE_SPAWN_BASE) || 0.1;
+const FRENZY_OBSTACLE_SPAWN_RAMP = Number(process.env.FRENZY_OBSTACLE_SPAWN_RAMP) || 0.1;
 const LANE_COUNT = 4;
 const TEMP_MIN = 8;
 const TEMP_MAX = 32;
@@ -88,6 +98,13 @@ module.exports = {
   MATCH_MAX_DURATION_MS,
   FRENZY_MAX_DURATION_MS,
   FRENZY_SCORE_MULTIPLIER,
+  FRENZY_ZONE_COOLDOWN_MIN_TICKS,
+  FRENZY_ZONE_COOLDOWN_MAX_TICKS,
+  FRENZY_ZONE_HEAT_MULTIPLIER,
+  FRENZY_ZONE_MAX_CONCURRENT,
+  FRENZY_OBSTACLE_TRAVEL_MULTIPLIER,
+  FRENZY_OBSTACLE_SPAWN_BASE,
+  FRENZY_OBSTACLE_SPAWN_RAMP,
   LANE_COUNT,
   TEMP_MIN,
   TEMP_MAX,

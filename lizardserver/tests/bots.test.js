@@ -58,10 +58,16 @@ describe('server bots', () => {
     bot.lane = 0;
     match.frame = 200;
     const spawnTick = 200 - (OBSTACLE_TRAVEL_TICKS - 10);
+    // Every other lane has a hazard arriving this tick, and the bot's own
+    // lane has one 10 ticks away, so no lane is safe to step into.
+    const nowTick = 200 - OBSTACLE_TRAVEL_TICKS;
     match.obstacles.push({ id: 1, type: 'rat', lane: 0, spawnTick });
-    match.obstacles.push({ id: 2, type: 'rat', lane: 1, spawnTick });
+    match.obstacles.push({ id: 2, type: 'rat', lane: 1, spawnTick: nowTick });
+    match.obstacles.push({ id: 3, type: 'rat', lane: 2, spawnTick: nowTick });
+    match.obstacles.push({ id: 4, type: 'rat', lane: 3, spawnTick: nowTick });
 
     match.updateBots();
+    expect(bot.lane).toBe(0);
     expect(bot.jumpActive).toBeGreaterThan(0);
 
     match.frame = spawnTick + OBSTACLE_TRAVEL_TICKS;
