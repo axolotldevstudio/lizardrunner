@@ -1,4 +1,4 @@
-# Lizard Run — marketing kit
+# Lizard Runner — marketing kit
 
 Everything here is ready to paste. Post from your own accounts. Post only when the new site is live (after you merge `overnight/seo-growth`).
 
@@ -8,7 +8,7 @@ Everything here is ready to paste. Post from your own accounts. Post only when t
 
 ## 1. itch.io game page
 
-- **Title:** Lizard Run
+- **Title:** Lizard Runner
 - **Short description:** Free browser survival game. Dodge predators, keep your lizard warm, play online.
 - **Tags:** browser, survival, arcade, multiplayer, endless, lizard, html5, free
 - **Embed:** HTML5, 800x450 (or "Click to play" external link to https://lizardrunner.xyz/)
@@ -17,7 +17,7 @@ Everything here is ready to paste. Post from your own accounts. Post only when t
 **Page text:**
 
 ```
-Lizard Run is a free browser survival game about thermoregulation.
+Lizard Runner is a free browser survival game about thermoregulation.
 
 You are a lizard running down four lanes. Sun zones heat you up. Shade zones cool you down. Rats, stoats and cats want you dead. Keep the temperature bar in the green zone and survive as long as you can.
 
@@ -44,7 +44,7 @@ Play free at https://lizardrunner.xyz/
 
 ## 2. Reddit post (r/WebGames)
 
-Title: **Lizard Run – a free browser survival game where you dodge rats and manage your body temperature [HTML5]**
+Title: **Lizard Runner – a free browser survival game where you dodge rats and manage your body temperature [HTML5]**
 
 ```
 I made a browser game about thermoregulation: your lizard has to stay between 13°C and 19°C while running from rats, stoats and cats.
@@ -69,7 +69,7 @@ Other subreddits to try (read each subreddit's rules first): r/playmygame, r/inc
 ## 3. X / Twitter post
 
 ```
-I made Lizard Run: a free browser game where you dodge predators and keep your lizard's body temperature in the green zone.
+I made Lizard Runner: a free browser game where you dodge predators and keep your lizard's body temperature in the green zone.
 
 Solo, daily challenge, and online 1v1. No download.
 
@@ -85,7 +85,7 @@ Short video idea (10–15 s): a clean run dodging a rat with the temperature bar
 ## 4. Discord message
 
 ```
-🦎 Lizard Run — free browser game, out now
+🦎 Lizard Runner — free browser game, out now
 Dodge rats, stoats and cats. Keep your temp in the green zone. Play solo or 1v1 online.
 No download, works on phones.
 👉 https://lizardrunner.xyz/
@@ -96,7 +96,7 @@ No download, works on phones.
 ## 5. Product Hunt (later, after the site has some traffic)
 
 - **Tagline:** Free browser survival game about keeping a lizard warm
-- **Description:** Lizard Run is a quick-play arcade survival game. Dodge predators, manage your body temperature with sun and shade zones, beat daily challenges, and race friends online. No download, no install.
+- **Description:** Lizard Runner is a quick-play arcade survival game. Dodge predators, manage your body temperature with sun and shade zones, beat daily challenges, and race friends online. No download, no install.
 - **First comment:** Why I built it — short story about wanting a one-click multiplayer game and adding a temperature twist to the endless runner formula.
 
 ---

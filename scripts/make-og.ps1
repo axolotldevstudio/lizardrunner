@@ -51,13 +51,13 @@ $g.FillEllipse($rat, 640, 268, 70, 34)
 $g.FillEllipse($rat, 700, 276, 26, 24)
 
 # Text
-$fontTitle = New-Object System.Drawing.Font('Arial Black', 74, [System.Drawing.FontStyle]::Bold)
+$fontTitle = New-Object System.Drawing.Font('Arial Black', 66, [System.Drawing.FontStyle]::Bold)
 $fontSub = New-Object System.Drawing.Font('Arial', 28, [System.Drawing.FontStyle]::Bold)
 $white = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(238,244,230))
 $amber = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(242,193,78))
 $shadow = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(130, 0,0,0))
-$g.DrawString('LIZARD RUN', $fontTitle, $shadow, 60, 70)
-$g.DrawString('LIZARD RUN', $fontTitle, $white, 56, 66)
+$g.DrawString('LIZARD RUNNER', $fontTitle, $shadow, 60, 70)
+$g.DrawString('LIZARD RUNNER', $fontTitle, $white, 56, 66)
 $g.DrawString('Dodge predators. Keep your lizard warm.', $fontSub, $amber, 62, 176)
 $g.DrawString('Free in your browser  -  solo and online', $fontSub, $white, 62, 214)
 

@@ -1,4 +1,4 @@
-// Builds the self-contained Newgrounds version of Lizard Run.
+// Builds the self-contained Newgrounds version of Lizard Runner.
 // It copies the real game into newgrounds/build/ and zips it. The build has:
 //   - no ads, no Firebase, no accounts, no leaderboards, no tracking, no outside links
 //   - p5.js and socket.io client bundled locally

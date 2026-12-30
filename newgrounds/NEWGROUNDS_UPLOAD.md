@@ -1,4 +1,4 @@
-# Newgrounds upload guide (Lizard Run)
+# Newgrounds upload guide (Lizard Runner)
 
 The old upload was unpublished because it broke Newgrounds rules. This build fixes all of it.
 
@@ -19,7 +19,7 @@ Upload file: `newgrounds/lizardrun-newgrounds.zip`
 
 ## Upload settings
 
-- **Title:** Lizard Run
+- **Title:** Lizard Runner
 - **Short description:** Dodge predators, keep your lizard warm. Fast arcade survival. Play solo or casual online.
 - **Genre:** Action - Other
 - **Embed:** 800 x 450
@@ -31,7 +31,7 @@ Upload file: `newgrounds/lizardrun-newgrounds.zip`
 ## Commentary (copy and paste)
 
 ```
-Lizard Run is a fast arcade survival game. Dodge predators and hazards, and keep your body temperature in the safe zone.
+Lizard Runner is a fast arcade survival game. Dodge predators and hazards, and keep your body temperature in the safe zone.
 
 Controls (keyboard): Up/Down or W/S = switch lane. Right arrow = burst. Space = burrow. Shift = sprint. J = jump. In multiplayer you can also push (P), attack (A) and flick predators (F).
 
@@ -51,7 +51,7 @@ The account page says a moderator must review the game before it can be publishe
 ```
 Hi Newgrounds team,
 
-My submission "Lizard runner" was unpublished by a moderator. I think I know what went wrong and I have fixed it.
+My submission "Lizard Runner" was unpublished by a moderator. I think I know what went wrong and I have fixed it.
 
 What was wrong:
 1. The zip was only a small frame page that loaded my own site (lizardrunner.xyz). The real game files were not in it.

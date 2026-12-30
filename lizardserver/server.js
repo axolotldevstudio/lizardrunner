@@ -278,7 +278,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
   });
 
   app.get('/', (req, res) => {
-    res.send('Lizard Run PvP server is running.');
+    res.send('Lizard Runner PvP server is running.');
   });
 
   app.get('/health', (req, res) => {
@@ -640,7 +640,7 @@ if (require.main === module) {
 
   server.start()
     .then((port) => {
-      console.log(`🎮 Lizard Run PvP server running on port ${port} ${USE_HTTPS ? '(HTTPS)' : '(HTTP)'}`);
+      console.log(`🎮 Lizard Runner PvP server running on port ${port} ${USE_HTTPS ? '(HTTPS)' : '(HTTP)'}`);
     })
     .catch((err) => {
       console.error('Failed to start server:', err);

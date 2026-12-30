@@ -3,32 +3,32 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>Lizard Run — Free Online Lizard Survival Game (Solo &amp; Multiplayer)</title>
-  <meta name="description" content="Play Lizard Run free in your browser. Dodge rats, stoats and cats, keep your body temperature in the green zone, and race other players online. No download needed."/>
+  <title>Lizard Runner — Free Online Lizard Survival Game (Solo &amp; Multiplayer)</title>
+  <meta name="description" content="Play Lizard Runner free in your browser. Dodge rats, stoats and cats, keep your body temperature in the green zone, and race other players online. No download needed."/>
   <link rel="canonical" href="https://lizardrunner.xyz/"/>
   <meta name="robots" content="index,follow"/>
   <meta name="theme-color" content="#1e2a14"/>
   <link rel="icon" href="favicon.svg" type="image/svg+xml"/>
   <meta property="og:type" content="website"/>
-  <meta property="og:site_name" content="Lizard Run"/>
-  <meta property="og:title" content="Lizard Run — Free Online Lizard Survival Game"/>
+  <meta property="og:site_name" content="Lizard Runner"/>
+  <meta property="og:title" content="Lizard Runner — Free Online Lizard Survival Game"/>
   <meta property="og:description" content="Dodge predators, keep your lizard warm, and beat other players online. Free in your browser."/>
   <meta property="og:url" content="https://lizardrunner.xyz/"/>
   <meta property="og:image" content="https://lizardrunner.xyz/og-image.jpg"/>
   <meta name="twitter:card" content="summary_large_image"/>
-  <meta name="twitter:title" content="Lizard Run — Free Online Lizard Survival Game"/>
+  <meta name="twitter:title" content="Lizard Runner — Free Online Lizard Survival Game"/>
   <meta name="twitter:description" content="Dodge predators, keep your lizard warm, and beat other players online. Free in your browser."/>
   <meta name="twitter:image" content="https://lizardrunner.xyz/og-image.jpg"/>
   <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin/>
   <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
-  <link rel="stylesheet" href="style.css?v=9"/>
+  <link rel="stylesheet" href="style.css?v=10"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "VideoGame",
-    "name": "Lizard Run",
+    "name": "Lizard Runner",
     "url": "https://lizardrunner.xyz/",
     "image": "https://lizardrunner.xyz/og-image.jpg",
     "description": "Free browser survival game. Dodge predators, keep your lizard's body temperature in the green zone, and play solo or online multiplayer.",
@@ -90,7 +90,7 @@
       </div>
 
       <div id="logo-lizard" aria-hidden="true">🦎</div>
-      <h1>Lizard Run</h1>
+      <h1>Lizard Runner</h1>
       <p class="subtitle">Stay warm. Stay alive.</p>
 
       <div class="start-instructions desktop-only">
@@ -312,18 +312,18 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-<script src="serverConfig.js?v=9"></script>
-<script src="config.js?v=9"></script>
-<script src="serverManager.js?v=9"></script>
-<script src="socketOptions.js?v=9"></script>
-<script src="multiplayerRender.js?v=9"></script>
-<script src="store.js?v=9"></script>
-<script type="module" src="firebase.js?v=9"></script>
-<script src="leaderboard.js?v=9"></script>
-<script src="multiplayer.js?v=9"></script>
-<script src="audio.js?v=9"></script>
-<script src="monitor.js?v=9"></script>
-<script src="game.js?v=9"></script>
+<script src="serverConfig.js?v=10"></script>
+<script src="config.js?v=10"></script>
+<script src="serverManager.js?v=10"></script>
+<script src="socketOptions.js?v=10"></script>
+<script src="multiplayerRender.js?v=10"></script>
+<script src="store.js?v=10"></script>
+<script type="module" src="firebase.js?v=10"></script>
+<script src="leaderboard.js?v=10"></script>
+<script src="multiplayer.js?v=10"></script>
+<script src="audio.js?v=10"></script>
+<script src="monitor.js?v=10"></script>
+<script src="game.js?v=10"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">
@@ -417,13 +417,13 @@ async function handleLogout() { await window.fbLogout(); }
 document.getElementById('go-share-btn')?.addEventListener('click', async () => {
   const score = window.__lrLastScore || 0;
   const text = score > 0
-    ? `I ran ${score}m in Lizard Run! Can you beat me? 🦎`
-    : 'Come play Lizard Run with me! 🦎';
+    ? `I ran ${score}m in Lizard Runner! Can you beat me? 🦎`
+    : 'Come play Lizard Runner with me! 🦎';
   const url = 'https://lizardrunner.xyz/';
   const btn = document.getElementById('go-share-btn');
   try {
     if (navigator.share) {
-      await navigator.share({ title: 'Lizard Run', text, url });
+      await navigator.share({ title: 'Lizard Runner', text, url });
       return;
     }
     await navigator.clipboard.writeText(`${text} ${url}`);

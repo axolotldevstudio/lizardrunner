@@ -1,4 +1,4 @@
-// game.js — Lizard Run · p5.js game logic
+// game.js — Lizard Runner · p5.js game logic
 
 const BASE_W = 800;
 const BASE_H = 400;
