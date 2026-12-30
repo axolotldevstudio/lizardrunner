@@ -309,6 +309,25 @@ new p5(function(p) {
   let dailyRng = Math.random;
   let showFirstRunTips = false;
 
+  // ── Multiplayer Frenzy overtime state ────────────────────────────────
+  let mpFrenzy = false;
+  let mpTimeLeftMs = 0;
+  let mpFrenzyLeftMs = 0;
+  let mpClockAt = 0;
+  let mpMatchDurationMs = 5 * 60 * 1000;
+  let mpFrenzyBanner = 0;
+  let mpZones = [];
+  let mpZoneSyncAt = 0;
+
+  // ── Solo bonus features: dodge combo and golden scales ───────────────
+  let comboCount = 0;
+  let comboTimer = 0;
+  let comboFlash = 0;
+  let pickups = [];
+  let nextPickupAt = 0;
+  let pickupScales = 0;
+  let pickupFlash = 0;
+
   // Random 0..1. Uses the seeded generator in the daily challenge.
   function rand() {
     return dailyMode ? dailyRng() : p.random();
@@ -457,6 +476,17 @@ new p5(function(p) {
     const snapshotTime = state.frame ?? now;
     const incomingPlayers = state.players || {};
     mpPlayers = incomingPlayers;
+    // Match clock + Frenzy overtime from the server (old servers omit these).
+    if (state.frenzy !== undefined || state.timeLeftMs !== undefined) {
+      mpClockAt = now;
+      mpTimeLeftMs = Math.max(0, Number(state.timeLeftMs || 0));
+      mpFrenzyLeftMs = Math.max(0, Number(state.frenzyLeftMs || 0));
+      if (state.frenzy) beginFrenzy();
+    }
+    if (Array.isArray(state.zones)) {
+      mpZones = state.zones;
+      mpZoneSyncAt = now;
+    }
     const incomingObstacles = Array.isArray(state.obstacles) ? state.obstacles : [];
 
     assignObstacleDisplayKeys(incomingObstacles);
@@ -530,6 +560,13 @@ new p5(function(p) {
     }
   }
 
+
+  function beginFrenzy() {
+    if (mpFrenzy) return;
+    mpFrenzy = true;
+    mpFrenzyBanner = 200; // about 3.3 seconds of banner
+    window.LRAudio?.play('frenzy');
+  }
 
   // ── Setup ────────────────────────────────────────────────────────
   p.setup = function() {
@@ -655,6 +692,9 @@ new p5(function(p) {
       mpObstacleHistory = {};
       mpObstacleKeySeq = 0;
       mpServerTickRate = payload.tickRate || 20;
+      mpMatchDurationMs = Number(payload.durationMs) || 5 * 60 * 1000;
+      mpFrenzy = false;
+      mpZones = [];
       mpPingStatus = 'connecting';
       mpLatency = 0;
       mpPingSamples = [];
@@ -683,9 +723,16 @@ new p5(function(p) {
       const winnerIds = result.winnerIds || [];
       const youWon = winnerIds.includes(mpMyId);
       const title = youWon ? 'Victory!' : (winnerIds.length ? 'Defeat' : 'Match Over');
-      const reason = youWon
-        ? 'You outlasted your opponent'
-        : (winnerIds.length ? 'Your opponent lasted longer' : 'The match has ended');
+      let reason;
+      if (result.reason === 'frenzyTimeout') {
+        reason = youWon
+          ? 'You survived the Frenzy overtime!'
+          : (winnerIds.length ? 'Your opponent survived the Frenzy overtime' : 'The Frenzy overtime ended');
+      } else {
+        reason = youWon
+          ? 'You outlasted your opponent'
+          : (winnerIds.length ? 'Your opponent lasted longer' : 'The match has ended');
+      }
       triggerDeath(title, reason, result);
     };
 
@@ -713,6 +760,11 @@ new p5(function(p) {
       if (!multiplayerRunning) return;
       mpPredatorAlert = 'Predator incoming! Dodge now.';
       setTimeout(() => { mpPredatorAlert = ''; }, 2200);
+    };
+
+    window.onMultiplayerFrenzyStart = () => {
+      if (!multiplayerRunning) return;
+      beginFrenzy();
     };
 
     // Receive server-ranked ELO payloads and display them on gameover
@@ -1006,6 +1058,19 @@ new p5(function(p) {
     zones         = [];
     obstacles     = [];
     particles     = [];
+    pickups       = [];
+    mpZones       = [];
+    mpFrenzy      = false;
+    mpFrenzyBanner = 0;
+    mpClockAt     = 0;
+    mpTimeLeftMs  = isMultiplayer ? mpMatchDurationMs : 0;
+    mpFrenzyLeftMs = 0;
+    comboCount    = 0;
+    comboTimer    = 0;
+    comboFlash    = 0;
+    pickupScales  = 0;
+    pickupFlash   = 0;
+    nextPickupAt  = 60 * 14 + Math.floor(rand() * 60 * 10);
     score         = 0;
     earnedThisRun = 0;
     temp          = TEMP_START;
@@ -1153,6 +1218,7 @@ new p5(function(p) {
       update();
       drawBackground();
       drawGroundLanes();
+      drawZones(getMultiplayerZonesForDraw());
       perfSnapshot = {
         players: Object.keys(mpPlayers || {}).length,
         enemies: mpObstacles?.length || 0,
@@ -1285,6 +1351,17 @@ new p5(function(p) {
       zones     = zones.filter(z => z.x + z.w > -40);
       obstacles = obstacles.filter(o => o.x + tuatara.w * 1.5 > -40);
 
+      for (let pu of pickups) pu.x -= nextScroll;
+      pickups = pickups.filter(pu => pu.x + pu.w > -40);
+      if (framesSurvived >= nextPickupAt && pickups.length === 0) {
+        spawnPickup();
+        nextPickupAt = framesSurvived + 60 * 18 + Math.floor(rand() * 60 * 10);
+      }
+      if (comboTimer > 0) {
+        comboTimer--;
+        if (comboTimer === 0) comboCount = 0;
+      }
+
       const lastZ = zones[zones.length - 1];
       if (!lastZ || lastZ.x + lastZ.w < W + 80) spawnZone(W + 60);
 
@@ -1346,6 +1423,8 @@ new p5(function(p) {
       particles = particles.filter(pt => pt.life > 0);
     }
 
+    if (comboFlash > 0) comboFlash--;
+    if (pickupFlash > 0) pickupFlash--;
     if (tuatara.shieldFlash > 0) tuatara.shieldFlash--;
 
     if (!multiplayerRunning) {
@@ -1358,7 +1437,11 @@ new p5(function(p) {
           const lizMid = tuatara.y + tuatara.h / 2;
           if (Math.abs(oMid - lizMid) <= LANE_H * 1.5) {
             dodgesThisRun++;
-            bonusPoints += 5;
+            // Close passes in a quick chain build a combo: +5, +10, +15, +20, +25.
+            comboCount = comboTimer > 0 ? comboCount + 1 : 1;
+            comboTimer = 150;
+            comboFlash = 45;
+            bonusPoints += Math.min(25, 5 * comboCount);
             window.LRAudio?.play('bonus');
           }
         }
@@ -1386,6 +1469,24 @@ new p5(function(p) {
             triggerDeath('Caught!', (labels[o.type] || 'Something') + ' got you');
             return;
           }
+        }
+      }
+    }
+
+    if (!multiplayerRunning) {
+      for (let i = pickups.length - 1; i >= 0; i--) {
+        const pu = pickups[i];
+        const pad = 4 * sc;
+        const hit = tuatara.x + tuatara.w - pad > pu.x + pad &&
+                    tuatara.x + pad < pu.x + pu.w - pad &&
+                    tuatara.y + tuatara.h - pad > pu.yTop &&
+                    tuatara.y + pad < pu.yBot;
+        if (hit) {
+          pickups.splice(i, 1);
+          pickupScales += 5;
+          bonusPoints += 25;
+          pickupFlash = 45;
+          window.LRAudio?.play('bonus');
         }
       }
     }
@@ -1428,11 +1529,24 @@ new p5(function(p) {
     });
   }
 
+  function spawnPickup() {
+    const lane = Math.floor(rand() * LANE_COUNT);
+    pickups.push({
+      type: 'goldscale',
+      x: W + 20,
+      w: Math.round(26 * sc),
+      yTop: LANE_TOP + lane * LANE_H + Math.round(6 * sc),
+      yBot: LANE_TOP + (lane + 1) * LANE_H - Math.round(6 * sc),
+      anim: 0
+    });
+  }
+
   // ── Render ────────────────────────────────────────────────────────
   function render() {
     drawBackground();
     drawGroundLanes();
     drawZones();
+    drawPickups();
     drawParticles();
     drawObstacles();
     drawLizard();
@@ -1466,9 +1580,29 @@ new p5(function(p) {
     p.rect(0, LANE_TOP + LANE_COUNT * LANE_H, W, H - LANE_TOP - LANE_COUNT * LANE_H);
   }
 
-  function drawZones() {
+  // Server thermal zones use 800x400 base coordinates. Convert them to the
+  // current canvas and drift them a little between snapshots for smooth motion.
+  function getMultiplayerZonesForDraw() {
+    if (!mpZones.length) return [];
+    const dtMs = Math.min(160, Math.max(0, performance.now() - mpZoneSyncAt));
+    const drift = dtMs * (2.2 / 80); // server zone speed: 2.2 base px per 80 ms tick
+    return mpZones.map((z) => {
+      const laneA = Math.max(0, Math.min(LANE_COUNT - 1, Math.floor((Number(z.yTop) || 0) / 100)));
+      const laneB = Math.max(laneA, Math.min(LANE_COUNT - 1, Math.floor(((Number(z.yBot) || 100) - 1) / 100)));
+      return {
+        type: z.type,
+        x: (Number(z.x) - drift) * scaleX,
+        w: Number(z.w) * scaleX,
+        yTop: LANE_TOP + laneA * LANE_H,
+        yBot: LANE_TOP + (laneB + 1) * LANE_H,
+        heatRate: z.heatRate
+      };
+    });
+  }
+
+  function drawZones(zoneList = zones) {
     p.noStroke();
-    for (let z of zones) {
+    for (let z of zoneList) {
       let col;
       if (z.type === 'sun') {
         const pulse = p.sin(p.frameCount * 0.05) * 8;
@@ -1489,6 +1623,32 @@ new p5(function(p) {
       p.textAlign(p.LEFT);
       const labels = { sun:'☀ sun', dappled:'~ dappled', shade:'● shade', deepshade:'▼ burrow' };
       p.text(labels[z.type], z.x + 4, z.yTop + Math.round(12 * scaleY));
+    }
+  }
+
+  function drawPickups() {
+    for (const pu of pickups) {
+      pu.anim = (pu.anim || 0) + 0.15;
+      const cx = pu.x + pu.w / 2;
+      const cy = (pu.yTop + pu.yBot) / 2;
+      const bob = Math.sin(pu.anim) * 2 * sc;
+      const r = Math.max(8, 11 * sc);
+      p.noStroke();
+      p.fill(255, 215, 70, 55 + Math.sin(pu.anim * 1.7) * 25);
+      p.ellipse(cx, cy + bob, r * 2.6, r * 2.6);
+      p.fill(255, 205, 45);
+      p.beginShape();
+      p.vertex(cx, cy - r + bob);
+      p.vertex(cx + r * 0.8, cy + bob);
+      p.vertex(cx, cy + r + bob);
+      p.vertex(cx - r * 0.8, cy + bob);
+      p.endShape(p.CLOSE);
+      p.fill(255, 245, 180);
+      p.ellipse(cx - r * 0.25, cy - r * 0.25 + bob, r * 0.35, r * 0.35);
+      p.fill(255, 235, 160, 220);
+      p.textSize(Math.max(8, 7.5 * sc));
+      p.textAlign(p.CENTER);
+      p.text('SCALE', cx, pu.yTop - 3 * sc);
     }
   }
 
@@ -1808,6 +1968,9 @@ new p5(function(p) {
     if (tuatara && tuatara.shieldHits > 0) {
       p.fill(120, 185, 255);
       p.text('Shield x' + tuatara.shieldHits, padX, Math.round(56 * sy));
+    } else if (mpFrenzy) {
+      p.fill(255, 120, 95);
+      p.text('FRENZY x2 SCORE', padX, Math.round(56 * sy));
     } else {
       p.fill(145, 160, 140);
       p.text('Online match', padX, Math.round(56 * sy));
@@ -1824,9 +1987,31 @@ new p5(function(p) {
     p.textStyle(p.BOLD);
     p.text(score + 'm', cx, Math.round(32 * sy));
     p.textStyle(p.NORMAL);
-    p.fill(mpPredatorAlert ? p.color(255, 120, 110) : p.color(150, 190, 150));
+    // Match clock, then the Frenzy overtime clock. Both count down smoothly
+    // between server snapshots.
+    let clockLabel = 'Match ' + (mpMatchId ? mpMatchId.slice(0, 6) : 'live');
+    let clockColor = p.color(150, 190, 150);
+    if (mpClockAt > 0) {
+      const clockNow = performance.now();
+      if (!mpFrenzy) {
+        const remaining = Math.max(0, mpTimeLeftMs - (clockNow - mpClockAt));
+        const totalSec = Math.ceil(remaining / 1000);
+        const mm = Math.floor(totalSec / 60);
+        const ss = String(totalSec % 60).padStart(2, '0');
+        clockLabel = 'TIME ' + mm + ':' + ss;
+        clockColor = remaining <= 30000 ? p.color(255, 190, 90) : p.color(150, 190, 150);
+      } else {
+        const remaining = Math.max(0, mpFrenzyLeftMs - (clockNow - mpClockAt));
+        const totalSec = Math.ceil(remaining / 1000);
+        const mm = Math.floor(totalSec / 60);
+        const ss = String(totalSec % 60).padStart(2, '0');
+        clockLabel = 'FRENZY ' + (mm > 0 ? mm + ':' + ss : ss + 's');
+        clockColor = p.color(255, 110, 90);
+      }
+    }
+    p.fill(mpPredatorAlert ? p.color(255, 120, 110) : clockColor);
     p.textSize(Math.max(8, Math.round(9 * sy)));
-    p.text(mpPredatorAlert ? 'Predator incoming! Dodge now.' : 'Match ' + (mpMatchId ? mpMatchId.slice(0, 6) : 'live'), cx, Math.round(49 * sy));
+    p.text(mpPredatorAlert ? 'Predator incoming! Dodge now.' : clockLabel, cx, Math.round(49 * sy));
 
     // Ping and player count on the right.
     const pillW = Math.round(112 * scaleX);
@@ -1839,6 +2024,32 @@ new p5(function(p) {
     drawHudPill(pillX, pillY, pillW, pillH, 'PING ' + pingValue + ' ms', p.color(238, 244, 230));
     const playerCount = Object.keys(mpPlayers || {}).length || 2;
     drawHudPill(pillX, pillY + pillH + pillGap, pillW, pillH, 'PLAYERS ' + playerCount, p.color(190, 205, 185));
+
+    // Frenzy overtime visuals: warm tint, pulsing red frame and a big banner.
+    if (mpFrenzy) {
+      const pulse = 0.5 + 0.5 * Math.sin(p.frameCount * 0.22);
+      p.noStroke();
+      p.fill(255, 60, 30, 10 + pulse * 16);
+      p.rect(0, LANE_TOP, W, H - LANE_TOP);
+      p.noFill();
+      p.stroke(255, 70, 40, 90 + pulse * 130);
+      p.strokeWeight(Math.max(3, 5 * sc));
+      p.rect(2, 2, W - 4, H - 4);
+      p.noStroke();
+    }
+    if (mpFrenzyBanner > 0) {
+      mpFrenzyBanner--;
+      const fade = Math.min(1, mpFrenzyBanner / 45);
+      p.textAlign(p.CENTER, p.CENTER);
+      p.textStyle(p.BOLD);
+      p.fill(255, 80, 50, Math.round(240 * fade));
+      p.textSize(Math.max(22, Math.round(46 * sc)));
+      p.text('FRENZY!', W / 2, H * 0.40);
+      p.textStyle(p.NORMAL);
+      p.fill(255, 230, 170, Math.round(235 * fade));
+      p.textSize(Math.max(9, Math.round(12 * sy)));
+      p.text('TIME IS UP \u00b7 DOUBLE POINTS', W / 2, H * 0.40 + Math.max(24, 32 * sc));
+    }
   }
 
   function drawHUD() {
@@ -1949,6 +2160,26 @@ new p5(function(p) {
         p.text(tip, W / 2, boxY + boxH / 2);
       }
     }
+
+    // Solo popups that float above the lizard: dodge combo and golden scale.
+    if (tuatara && comboCount >= 2 && comboFlash > 0) {
+      const fade = Math.min(1, comboFlash / 20);
+      p.textAlign(p.CENTER, p.BASELINE);
+      p.textSize(Math.max(9, Math.round(11 * sy)));
+      p.textStyle(p.BOLD);
+      p.fill(255, 210, 90, Math.round(255 * fade));
+      p.text('COMBO x' + comboCount, tuatara.x + tuatara.w / 2, tuatara.y - 12 * sc);
+      p.textStyle(p.NORMAL);
+    }
+    if (tuatara && pickupFlash > 0) {
+      const fade = Math.min(1, pickupFlash / 20);
+      p.textAlign(p.CENTER, p.BASELINE);
+      p.textSize(Math.max(9, Math.round(11 * sy)));
+      p.textStyle(p.BOLD);
+      p.fill(255, 236, 140, Math.round(255 * fade));
+      p.text('+5 scales', tuatara.x + tuatara.w / 2, tuatara.y - 28 * sc);
+      p.textStyle(p.NORMAL);
+    }
   }
 
   // ── Death ─────────────────────────────────────────────────────────
@@ -2035,10 +2266,13 @@ new p5(function(p) {
           extraLines.push(`✅ Mission done: ${m.label} (+${m.reward} 🦎)`);
         }
       });
+      if (pickupScales > 0) {
+        extraLines.push(`\u2728 Golden scales: +${pickupScales} \ud83e\udd8e`);
+      }
       writeStored(MISSIONS_KEY, ms);
     } catch (e) {}
 
-    const totalEarned = earnedThisRun + bonusScales;
+    const totalEarned = earnedThisRun + bonusScales + pickupScales;
     window.LR.scales += totalEarned;
     if (score > window.LR.best) window.LR.best = score;
     saveData();

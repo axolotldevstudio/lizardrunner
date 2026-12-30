@@ -12,6 +12,11 @@ const MATCHMAKING_TIMEOUT_MS = Number(process.env.MATCHMAKING_TIMEOUT_MS) || 300
 const LOBBY_COUNTDOWN_MS = MATCHMAKING_TIMEOUT_MS;
 const PLAYER_RECONNECT_MS = Number(process.env.RECONNECT_TIMEOUT_MS) || 30000;
 const MATCH_MAX_DURATION_MS = Number(process.env.MATCH_MAX_DURATION_MS) || 5 * 60 * 1000; // 5 minutes
+// When the match clock hits zero the match enters Frenzy overtime instead of
+// ending at once: hazards come faster, score is doubled, and the fun lasts
+// until the frenzy clock runs out or one lizard is left.
+const FRENZY_MAX_DURATION_MS = Number(process.env.FRENZY_MAX_DURATION_MS) || 45 * 1000;
+const FRENZY_SCORE_MULTIPLIER = 2;
 const LANE_COUNT = 4;
 const TEMP_MIN = 8;
 const TEMP_MAX = 32;
@@ -81,6 +86,8 @@ module.exports = {
   LOBBY_COUNTDOWN_MS,
   PLAYER_RECONNECT_MS,
   MATCH_MAX_DURATION_MS,
+  FRENZY_MAX_DURATION_MS,
+  FRENZY_SCORE_MULTIPLIER,
   LANE_COUNT,
   TEMP_MIN,
   TEMP_MAX,

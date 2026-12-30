@@ -61,6 +61,11 @@
       tone({ from: 520, to: 780, dur: 0.12, type: 'triangle', gain: 0.06 });
       setTimeout(() => tone({ from: 780, to: 1040, dur: 0.18, type: 'triangle', gain: 0.06 }), 120);
     },
+    frenzy: () => {
+      tone({ from: 180, to: 520, dur: 0.22, type: 'sawtooth', gain: 0.06 });
+      setTimeout(() => tone({ from: 260, to: 760, dur: 0.30, type: 'square', gain: 0.05 }), 200);
+      setTimeout(() => tone({ from: 380, to: 980, dur: 0.40, type: 'sawtooth', gain: 0.05 }), 460);
+    },
     death:  () => tone({ from: 320, to: 80,  dur: 0.35, type: 'sawtooth', gain: 0.07 }),
     click:  () => tone({ from: 600, to: 640, dur: 0.04, type: 'triangle', gain: 0.04 })
   };

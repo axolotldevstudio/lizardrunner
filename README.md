@@ -9,6 +9,8 @@ Play at [lizardrunner.xyz](https://lizardrunner.xyz/). It runs on desktop and on
 - Solo endless run with a saved best score and scales (the free in-game currency).
 - Daily Challenge: one seeded run per UTC day, plus a streak and three daily missions.
 - Multiplayer: casual matches (bots fill an empty seat) and human-only ranked matches with an Elo rating.
+- Multiplayer Frenzy overtime: when the 5-minute match clock ends, hazards get faster and denser, thermal zones hit harder and score doubles for up to 45 seconds.
+- Solo dodge combo: chain close passes for up to +25 points each. Golden scales appear now and then for +5 scales and +25 points.
 - Store: skins, trails, hats and perks bought with scales.
 - Hide control hints option for players who know the keys.
 - Newgrounds build: solo play offline, no ads, no accounts, casual multiplayer on demand.

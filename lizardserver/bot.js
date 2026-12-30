@@ -59,7 +59,7 @@ class Bot extends Player {
   laneDanger(match, lane, senseTicks) {
     return match.obstacles.some((o) => {
       if (o.lane !== lane) return false;
-      const remaining = OBSTACLE_TRAVEL_TICKS - (match.frame - o.spawnTick);
+      const remaining = (o.travelTicks || OBSTACLE_TRAVEL_TICKS) - (match.frame - o.spawnTick);
       return remaining >= 0 && remaining <= senseTicks;
     });
   }
@@ -69,6 +69,8 @@ class Bot extends Player {
     let rate = 0;
     for (const z of match.zones) {
       if (!z) continue;
+      // Only zones at or near the lizard can change its temperature soon.
+      if (z.x > 140 || z.x + z.w < 40) continue;
       const min = Math.floor(z.yTop / 100);
       const max = Math.floor((z.yBot - 1) / 100);
       if (lane >= min && lane <= max) rate += z.heatRate || 0;
@@ -103,7 +105,7 @@ class Bot extends Player {
 
     const obstacleNear = (match.obstacles || []).find((o) => {
       if (!o || o.lane !== this.lane) return false;
-      const remaining = OBSTACLE_TRAVEL_TICKS - (match.frame - o.spawnTick);
+      const remaining = (o.travelTicks || OBSTACLE_TRAVEL_TICKS) - (match.frame - o.spawnTick);
       return remaining >= 0 && remaining <= sense;
     });
 
@@ -121,7 +123,7 @@ class Bot extends Player {
         return inputs;
       }
       // Boxed in: jump if the hazard is close, otherwise burrow while it passes.
-      const remaining = OBSTACLE_TRAVEL_TICKS - (match.frame - obstacleNear.spawnTick);
+      const remaining = (obstacleNear.travelTicks || OBSTACLE_TRAVEL_TICKS) - (match.frame - obstacleNear.spawnTick);
       if (this.jumpCooldown === 0 && remaining <= 16) {
         inputs.push({ type: 'jump' });
         return inputs;

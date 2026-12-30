@@ -364,6 +364,12 @@ async function doConnectMultiplayer() {
       window.onMultiplayerPredatorIncoming(data);
     }
   });
+
+  socket.on('frenzy_start', (data) => {
+    if (window.onMultiplayerFrenzyStart) {
+      window.onMultiplayerFrenzyStart(data || {});
+    }
+  });
 }
 
 function findMatch() {

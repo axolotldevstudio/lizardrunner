@@ -10,6 +10,8 @@ const {
   TEMP_SAFE_HI,
   TEMP_START,
   MATCH_MAX_DURATION_MS,
+  FRENZY_MAX_DURATION_MS,
+  FRENZY_SCORE_MULTIPLIER,
   ATTACK_RANGE,
   MAX_ATTACK_COOLDOWN,
   MAX_PREDATOR_DELAY,
@@ -47,6 +49,10 @@ class Match {
     this.onFinished = onFinished;
     this.finished = false;
 
+    // ── Frenzy overtime (starts when the normal match clock hits zero) ──
+    this.frenzy = false;
+    this.frenzyStartedAt = null;
+
     // ── Environment hazards (server-authoritative "rats/stoats/cats") ──
     // Obstacles are modeled in time, not pixels: each has a spawn tick and
     // a fixed travel duration. Progress (0..1) is computed on demand so
@@ -79,6 +85,8 @@ class Match {
       startedAt: this.startedAt,
       tickRate: this.tickRate,
       mapSeed: this.mapSeed,
+      durationMs: MATCH_MAX_DURATION_MS,
+      frenzyDurationMs: FRENZY_MAX_DURATION_MS,
       players: this.players.map((player) => player.getPublicState())
     };
     this.players.forEach((player) => {
@@ -102,8 +110,41 @@ class Match {
       id: o.id,
       type: o.type,
       lane: o.lane,
-      progress: Math.min(1, (this.frame - o.spawnTick) / OBSTACLE_TRAVEL_TICKS)
+      progress: Math.min(1, (this.frame - o.spawnTick) / (o.travelTicks || OBSTACLE_TRAVEL_TICKS))
     }));
+  }
+
+  // Match clock for the client HUD: normal time left, then frenzy time left.
+  getClockState() {
+    const now = Date.now();
+    if (!this.frenzy) {
+      return {
+        frenzy: false,
+        timeLeftMs: Math.max(0, MATCH_MAX_DURATION_MS - (now - this.startedAt)),
+        frenzyLeftMs: 0
+      };
+    }
+    return {
+      frenzy: true,
+      timeLeftMs: 0,
+      frenzyLeftMs: Math.max(0, FRENZY_MAX_DURATION_MS - (now - this.frenzyStartedAt))
+    };
+  }
+
+  getObstacleTravelTicks() {
+    // Frenzy hazards move faster: about 35% less travel time than normal.
+    return this.frenzy ? Math.max(20, Math.round(OBSTACLE_TRAVEL_TICKS * 0.65)) : OBSTACLE_TRAVEL_TICKS;
+  }
+
+  startFrenzy() {
+    if (this.frenzy || this.finished) return;
+    this.frenzy = true;
+    this.frenzyStartedAt = Date.now();
+    console.log(`[GAME] Frenzy overtime started for match ${this.id}`);
+    this.broadcast('frenzy_start', {
+      matchId: this.id,
+      durationMs: FRENZY_MAX_DURATION_MS
+    });
   }
 
   getPublicZones() {
@@ -121,6 +162,7 @@ class Match {
   sendStateToPlayer(player) {
     player.socket?.emit('state', {
       frame: this.frame,
+      ...this.getClockState(),
       players: this.players.reduce((acc, p) => {
         acc[p.id] = {
           id: p.id,
@@ -139,7 +181,8 @@ class Match {
         };
         return acc;
       }, {}),
-      obstacles: this.getPublicObstacles()
+      obstacles: this.getPublicObstacles(),
+      zones: this.getPublicZones()
     });
   }
 
@@ -234,7 +277,15 @@ class Match {
     const laneB = Math.min(laneA + Math.floor(Math.random() * 2) + 1, LANE_COUNT - 1);
     const types = ['shade', 'shade', 'sun', 'dappled', 'deepshade'];
     const type = types[Math.floor(Math.random() * types.length)];
-    const rates = { sun: 0.055, dappled: 0.018, shade: -0.022, deepshade: -0.04 };
+    const baseRates = { sun: 0.055, dappled: 0.018, shade: -0.022, deepshade: -0.04 };
+    // Frenzy zones hit harder and arrive more often.
+    const mult = this.frenzy ? 1.3 : 1;
+    const rates = {
+      sun: baseRates.sun * mult,
+      dappled: baseRates.dappled * mult,
+      shade: baseRates.shade * mult,
+      deepshade: baseRates.deepshade * mult
+    };
 
     this.zones.push({
       id: this.nextZoneId++,
@@ -246,7 +297,9 @@ class Match {
       heatRate: rates[type]
     });
 
-    this.zoneSpawnCooldown = Math.floor(Math.random() * 130) + 110;
+    this.zoneSpawnCooldown = this.frenzy
+      ? Math.floor(Math.random() * 45) + 35
+      : Math.floor(Math.random() * 130) + 110;
   }
 
   updateZones() {
@@ -260,13 +313,24 @@ class Match {
   // ── Environment hazards ─────────────────────────────────────────────
   maybeSpawnObstacle() {
     if (this.frame < OBSTACLE_WARMUP_TICKS) return;
-    if (this.obstacles.length >= OBSTACLE_MAX_CONCURRENT) return;
+    const maxConcurrent = this.frenzy ? Math.max(OBSTACLE_MAX_CONCURRENT, 12) : OBSTACLE_MAX_CONCURRENT;
+    if (this.obstacles.length >= maxConcurrent) return;
 
-    // Spawn probability ramps up the longer the match runs, mirroring the
-    // single-player difficulty curve (mapped from framesSurvived there).
-    const rampTicks = 2400; // reach max density faster than before (was 4000)
-    const t = clamp((this.frame - OBSTACLE_WARMUP_TICKS) / rampTicks, 0, 1);
-    const spawnChance = 0.03 + t * 0.06; // ~0.03 -> 0.09 per tick (was 0.015 -> 0.045)
+    let spawnChance;
+    let types;
+    if (this.frenzy) {
+      // Frenzy: hazards come fast and get even denser as overtime runs on.
+      const t = clamp((Date.now() - (this.frenzyStartedAt || Date.now())) / FRENZY_MAX_DURATION_MS, 0, 1);
+      spawnChance = 0.12 + t * 0.12;
+      types = ['rat', 'stoat', 'cat', 'cat'];
+    } else {
+      // Spawn probability ramps up the longer the match runs, mirroring the
+      // single-player difficulty curve (mapped from framesSurvived there).
+      const rampTicks = 2400; // reach max density faster than before (was 4000)
+      const t = clamp((this.frame - OBSTACLE_WARMUP_TICKS) / rampTicks, 0, 1);
+      spawnChance = 0.03 + t * 0.06; // ~0.03 -> 0.09 per tick (was 0.015 -> 0.045)
+      types = this.frame > OBSTACLE_CAT_UNLOCK_TICKS ? ['rat', 'rat', 'rat', 'rat', 'stoat', 'cat'] : ['rat', 'rat', 'rat', 'rat', 'stoat'];
+    }
 
     if (Math.random() >= spawnChance) return;
 
@@ -275,26 +339,26 @@ class Match {
     // computed from the spawn tick; stored obstacles have no progress field.
     const laneOccupied = this.obstacles.some((o) => {
       if (o.lane !== lane) return false;
-      const age = (this.frame - o.spawnTick) / OBSTACLE_TRAVEL_TICKS;
+      const age = (this.frame - o.spawnTick) / (o.travelTicks || OBSTACLE_TRAVEL_TICKS);
       return age < 0.6;
     });
     if (laneOccupied) return;
 
-    const types = this.frame > OBSTACLE_CAT_UNLOCK_TICKS ? ['rat', 'rat', 'rat', 'rat', 'stoat', 'cat'] : ['rat', 'rat', 'rat', 'rat', 'stoat'];
     const type = types[Math.floor(Math.random() * types.length)];
 
     this.obstacles.push({
       id: this.nextObstacleId++,
       type,
       lane,
-      spawnTick: this.frame
+      spawnTick: this.frame,
+      travelTicks: this.getObstacleTravelTicks()
     });
   }
 
   updateObstacles() {
     const remaining = [];
     for (const o of this.obstacles) {
-      const progress = (this.frame - o.spawnTick) / OBSTACLE_TRAVEL_TICKS;
+      const progress = (this.frame - o.spawnTick) / (o.travelTicks || OBSTACLE_TRAVEL_TICKS);
       if (progress < 1) {
         remaining.push(o);
         continue;
@@ -324,8 +388,13 @@ class Match {
   tick() {
     this.frame += 1;
     const alivePlayers = this.players.filter((player) => player.alive);
-    if (Date.now() - this.startedAt > MATCH_MAX_DURATION_MS) {
-      this.endMatch(alivePlayers.map((player) => player.id));
+    const now = Date.now();
+    if (!this.frenzy && now - this.startedAt >= MATCH_MAX_DURATION_MS) {
+      // Time is up: do not end the match. Start Frenzy overtime instead.
+      this.startFrenzy();
+    }
+    if (this.frenzy && now - this.frenzyStartedAt >= FRENZY_MAX_DURATION_MS) {
+      this.endMatch(alivePlayers.map((player) => player.id), 'frenzyTimeout');
       return;
     }
 
@@ -333,13 +402,20 @@ class Match {
     this.updateZones();
     this.updateBots();
     alivePlayers.forEach((player) => {
-      const activeZone = this.zones.find((z) => {
+      let zoneHeat = 0;
+      for (const z of this.zones) {
+        if (!z) continue;
+        // A zone only changes temperature while it passes over the lizard.
+        // The lizard runs at x = 100 on the 800px-wide track.
+        if (z.x > 100 || z.x + z.w < 100) continue;
         const zoneLaneMin = Math.floor(z.yTop / 100);
         const zoneLaneMax = Math.floor((z.yBot - 1) / 100);
-        return player.lane >= zoneLaneMin && player.lane <= zoneLaneMax;
-      });
-      if (activeZone && activeZone.heatRate !== 0) {
-        player.temp += activeZone.heatRate;
+        if (player.lane >= zoneLaneMin && player.lane <= zoneLaneMax) {
+          zoneHeat += z.heatRate || 0;
+        }
+      }
+      if (zoneHeat !== 0) {
+        player.temp += zoneHeat;
       }
       player.tick();
     });
@@ -393,16 +469,19 @@ class Match {
   }
 
   updateScores() {
+    const mult = this.frenzy ? FRENZY_SCORE_MULTIPLIER : 1;
     this.players.forEach((player) => {
       if (!player.alive) return;
       // 10 points per second, the same rate as single-player runs.
-      player.score += TICK_MS / 1000 * 10;
+      // Frenzy overtime doubles it.
+      player.score += TICK_MS / 1000 * 10 * mult;
     });
   }
 
   broadcastState() {
     const state = {
       frame: this.frame,
+      ...this.getClockState(),
       players: this.players.reduce((acc, player) => {
         acc[player.id] = {
           id: player.id,
@@ -421,7 +500,8 @@ class Match {
         };
         return acc;
       }, {}),
-      obstacles: this.getPublicObstacles()
+      obstacles: this.getPublicObstacles(),
+      zones: this.getPublicZones()
     };
     this.broadcast('state', state);
   }
@@ -433,7 +513,7 @@ class Match {
     }
   }
 
-  async endMatch(winnerIds) {
+  async endMatch(winnerIds, endReason = 'lastAlive') {
     // A match can reach its end from several places in the same tick (time
     // limit, last player alive, disconnect timer). Finish it only once.
     if (this.finished) return;
@@ -444,6 +524,8 @@ class Match {
     }
     const resultPayload = {
       winnerIds,
+      reason: endReason,
+      frenzy: !!this.frenzy,
       players: this.players.map((player) => player.getPublicState()),
       mode: this.mode,
       matchId: this.id,
