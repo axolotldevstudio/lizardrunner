@@ -23,18 +23,31 @@ const {
   MAX_ATTACK_COOLDOWN,
   MAX_PREDATOR_DELAY,
   OBSTACLE_TRAVEL_TICKS,
-  OBSTACLE_WARMUP_TICKS: OBSTACLE_WARMUP_TICKS_BASE,
-  OBSTACLE_MAX_CONCURRENT: OBSTACLE_MAX_CONCURRENT_BASE,
-  OBSTACLE_CAT_UNLOCK_TICKS: OBSTACLE_CAT_UNLOCK_TICKS_BASE
+  OBSTACLE_WARMUP_TICKS,
+  OBSTACLE_MAX_CONCURRENT,
+  OBSTACLE_CAT_UNLOCK_TICKS,
+  OBSTACLE_SPAWN_BASE,
+  OBSTACLE_SPAWN_RAMP,
+  OBSTACLE_SPAWN_RAMP_TICKS,
+  OBSTACLE_LANE_BUSY_AGE,
+  ZONE_COOLDOWN_MIN_TICKS,
+  ZONE_COOLDOWN_MAX_TICKS,
+  TRACK_PLAYER_X,
+  OBSTACLE_SPAWN_X,
+  OBSTACLE_EXIT_PROGRESS,
+  TRACK_SCROLL_PX_PER_TICK
 } = require('./constants');
 
-// ── Hazard density tuning ───────────────────────────────────────────
-// Bumped up from the constants.js defaults so multiplayer matches feel
-// busier: hazards start earlier, more can be active at once, and
-// stoats/cats show up sooner instead of just rats.
-const OBSTACLE_WARMUP_TICKS = Math.min(OBSTACLE_WARMUP_TICKS_BASE, 60);
-const OBSTACLE_MAX_CONCURRENT = Math.max(OBSTACLE_MAX_CONCURRENT_BASE, 6);
-const OBSTACLE_CAT_UNLOCK_TICKS = Math.min(OBSTACLE_CAT_UNLOCK_TICKS_BASE, 1200);
+// ── Thermal zone tuning ─────────────────────────────────────────────
+// Thermal zones use the same strength per second as solo play, scaled to one
+// server tick (solo per-frame rates: sun 0.075, dappled 0.022, shade -0.028,
+// deepshade -0.055 at 60 fps).
+const ZONE_HEAT_PER_TICK = {
+  sun: 0.075 * 60 * (TICK_MS / 1000),
+  dappled: 0.022 * 60 * (TICK_MS / 1000),
+  shade: -0.028 * 60 * (TICK_MS / 1000),
+  deepshade: -0.055 * 60 * (TICK_MS / 1000)
+};
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -62,8 +75,9 @@ class Match {
 
     // ── Environment hazards (server-authoritative "rats/stoats/cats") ──
     // Obstacles are modeled in time, not pixels: each has a spawn tick and
-    // a fixed travel duration. Progress (0..1) is computed on demand so
-    // clients of any resolution can render it consistently.
+    // a fixed travel duration. Progress (0..1.2: 1 = at the lizard, 1.2 = off
+    // the left edge) is computed on demand so clients of any resolution can
+    // render it consistently.
     this.obstacles = [];
     this.nextObstacleId = 1;
 
@@ -117,7 +131,7 @@ class Match {
       id: o.id,
       type: o.type,
       lane: o.lane,
-      progress: Math.min(1, (this.frame - o.spawnTick) / (o.travelTicks || OBSTACLE_TRAVEL_TICKS))
+      progress: (this.frame - o.spawnTick) / (o.travelTicks || OBSTACLE_TRAVEL_TICKS)
     }));
   }
 
@@ -288,7 +302,7 @@ class Match {
     const laneB = Math.min(laneA + Math.floor(Math.random() * 2) + 1, LANE_COUNT - 1);
     const types = ['shade', 'shade', 'sun', 'dappled', 'deepshade'];
     const type = types[Math.floor(Math.random() * types.length)];
-    const baseRates = { sun: 0.055, dappled: 0.018, shade: -0.022, deepshade: -0.04 };
+    const baseRates = ZONE_HEAT_PER_TICK;
     // Frenzy zones hit harder and arrive more often.
     const mult = this.frenzy ? FRENZY_ZONE_HEAT_MULTIPLIER : 1;
     const rates = {
@@ -301,7 +315,7 @@ class Match {
     this.zones.push({
       id: this.nextZoneId++,
       type,
-      x: 820,
+      x: OBSTACLE_SPAWN_X,
       w: Math.floor(Math.random() * 140) + 110,
       yTop: laneA * 100,
       yBot: (laneB + 1) * 100,
@@ -310,11 +324,13 @@ class Match {
 
     this.zoneSpawnCooldown = this.frenzy
       ? Math.floor(Math.random() * (FRENZY_ZONE_COOLDOWN_MAX_TICKS - FRENZY_ZONE_COOLDOWN_MIN_TICKS + 1)) + FRENZY_ZONE_COOLDOWN_MIN_TICKS
-      : Math.floor(Math.random() * 130) + 110;
+      : Math.floor(Math.random() * (ZONE_COOLDOWN_MAX_TICKS - ZONE_COOLDOWN_MIN_TICKS + 1)) + ZONE_COOLDOWN_MIN_TICKS;
   }
 
   updateZones() {
-    const moving = 2.2;
+    // Zones scroll at the same base speed as hazards (150 px/sec on an 800px
+    // track), so heat patches cross the lanes as fast as they do in solo.
+    const moving = TRACK_SCROLL_PX_PER_TICK;
     this.zones = this.zones.filter((zone) => {
       zone.x -= moving;
       return zone.x + zone.w > -20;
@@ -335,25 +351,28 @@ class Match {
       spawnChance = FRENZY_OBSTACLE_SPAWN_BASE + t * FRENZY_OBSTACLE_SPAWN_RAMP;
       types = ['rat', 'stoat', 'cat', 'cat'];
     } else {
-      // Spawn probability ramps up the longer the match runs, mirroring the
-      // single-player difficulty curve (mapped from framesSurvived there).
-      const rampTicks = 2400; // reach max density faster than before (was 4000)
+      // Spawn probability ramps up faster than before, closer to the solo
+      // curve: about 0.7 hazards/sec early and about 1.4/sec late (the live
+      // hazard cap and lane spacing keep the real top rate near that).
+      const rampTicks = OBSTACLE_SPAWN_RAMP_TICKS;
       const t = clamp((this.frame - OBSTACLE_WARMUP_TICKS) / rampTicks, 0, 1);
-      spawnChance = 0.03 + t * 0.06; // ~0.03 -> 0.09 per tick (was 0.015 -> 0.045)
+      spawnChance = OBSTACLE_SPAWN_BASE + t * OBSTACLE_SPAWN_RAMP;
       types = this.frame > OBSTACLE_CAT_UNLOCK_TICKS ? ['rat', 'rat', 'rat', 'rat', 'stoat', 'cat'] : ['rat', 'rat', 'rat', 'rat', 'stoat'];
     }
 
     if (Math.random() >= spawnChance) return;
 
-    const lane = Math.floor(Math.random() * LANE_COUNT);
-    // Don't stack two obstacles in the same lane back-to-back. Progress is
-    // computed from the spawn tick; stored obstacles have no progress field.
-    const laneOccupied = this.obstacles.some((o) => {
-      if (o.lane !== lane) return false;
-      const age = (this.frame - o.spawnTick) / (o.travelTicks || OBSTACLE_TRAVEL_TICKS);
-      return age < 0.6;
-    });
-    if (laneOccupied) return;
+    // Pick a lane with no fresh hazard, so dense waves spread across lanes
+    // instead of failing on a busy lane. A lane is free once its last hazard
+    // is 45% of the way to the lizard.
+    const freeLanes = [];
+    for (let lane = 0; lane < LANE_COUNT; lane++) {
+      const busy = this.obstacles.some((o) => o.lane === lane &&
+        (this.frame - o.spawnTick) / (o.travelTicks || OBSTACLE_TRAVEL_TICKS) < OBSTACLE_LANE_BUSY_AGE);
+      if (!busy) freeLanes.push(lane);
+    }
+    if (!freeLanes.length) return;
+    const lane = freeLanes[Math.floor(Math.random() * freeLanes.length)];
 
     const type = types[Math.floor(Math.random() * types.length)];
 
@@ -369,29 +388,29 @@ class Match {
   updateObstacles() {
     const remaining = [];
     for (const o of this.obstacles) {
-      const progress = (this.frame - o.spawnTick) / (o.travelTicks || OBSTACLE_TRAVEL_TICKS);
-      if (progress < 1) {
-        remaining.push(o);
-        continue;
-      }
-      // Obstacle has arrived — resolve collision against every alive player
-      // currently in its lane (server-authoritative, matches PvP attack rules).
-      this.players.forEach((player) => {
-        if (!player.alive || player.state !== 'alive') return;
-        if (player.lane !== o.lane) return;
-        if (player.inBurrow) return; // burrowing dodges ground hazards
-        if (player.jumpActive > 0) return; // jumping dodges ground hazards
+      const travelTicks = o.travelTicks || OBSTACLE_TRAVEL_TICKS;
+      const progress = (this.frame - o.spawnTick) / travelTicks;
+      // A hazard reaches the lizard at progress 1.0. Resolve it once, then
+      // keep it moving to the left edge (progress 1.2) so it runs off screen.
+      if (progress >= 1 && !o.resolved) {
+        o.resolved = true;
+        this.players.forEach((player) => {
+          if (!player.alive || player.state !== 'alive') return;
+          if (player.lane !== o.lane) return;
+          if (player.inBurrow) return; // burrowing dodges ground hazards
+          if (player.jumpActive > 0) return; // jumping dodges ground hazards
 
-        if (player.shieldHits > 0) {
-          player.shieldHits -= 1;
-        } else {
-          player.alive = false;
-          player.state = 'dead';
-          const labels = { rat: 'A rat', stoat: 'A stoat', cat: 'A cat' };
-          player.deathReason = `${labels[o.type] || 'Something'} got you`;
-        }
-      });
-      // obstacle is consumed once it arrives, whether it hit someone or not
+          if (player.shieldHits > 0) {
+            player.shieldHits -= 1;
+          } else {
+            player.alive = false;
+            player.state = 'dead';
+            const labels = { rat: 'A rat', stoat: 'A stoat', cat: 'A cat' };
+            player.deathReason = `${labels[o.type] || 'Something'} got you`;
+          }
+        });
+      }
+      if (progress < OBSTACLE_EXIT_PROGRESS) remaining.push(o);
     }
     this.obstacles = remaining;
   }
@@ -417,8 +436,8 @@ class Match {
       for (const z of this.zones) {
         if (!z) continue;
         // A zone only changes temperature while it passes over the lizard.
-        // The lizard runs at x = 100 on the 800px-wide track.
-        if (z.x > 100 || z.x + z.w < 100) continue;
+        // The lizard runs at x = TRACK_PLAYER_X on the 800px-wide track.
+        if (z.x > TRACK_PLAYER_X || z.x + z.w < TRACK_PLAYER_X) continue;
         const zoneLaneMin = Math.floor(z.yTop / 100);
         const zoneLaneMax = Math.floor((z.yBot - 1) / 100);
         if (player.lane >= zoneLaneMin && player.lane <= zoneLaneMax) {

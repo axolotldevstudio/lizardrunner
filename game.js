@@ -3,6 +3,13 @@
 const BASE_W = 800;
 const BASE_H = 400;
 
+// Multiplayer track geometry, matching lizardserver/constants.js: hazards and
+// thermal zones scroll 720 base px in 60 ticks of 80 ms (150 px/sec at 800px).
+const MP_TRACK_PLAYER_X = 100;
+const MP_OBSTACLE_SPAWN_X = 820;
+const MP_OBSTACLE_EXIT_PROGRESS = 1.2;
+const MP_TRACK_SCROLL_PX_PER_MS = (MP_OBSTACLE_SPAWN_X - MP_TRACK_PLAYER_X) / (60 * 80);
+
 const TEMP_MIN     = 8;
 const TEMP_MAX     = 32;
 const TEMP_SAFE_LO = 13;
@@ -451,39 +458,9 @@ new p5(function(p) {
     }
   }
 
-  // The server only broadcasts state at mpServerTickRate (~20Hz) but we render
-  // at ~60fps. Rather than snapping obstacles straight to each raw snapshot
-  // (which freezes them for a couple of frames, then teleports them), we keep
-  // a small per-obstacle history and dead-reckon their position every frame
-  // based on the last known velocity. This mirrors the blend already used for
-  // opponent players below, just generalized since obstacles don't have a
-  // stable server-assigned id.
-  function assignObstacleDisplayKeys(newObstacles) {
-    const prevGroups = {};
-    (mpObstacles || []).forEach((o) => {
-      if (!o) return;
-      const gKey = `${o.lane}:${o.type}`;
-      (prevGroups[gKey] = prevGroups[gKey] || []).push(o);
-    });
-    Object.values(prevGroups).forEach(list =>
-      list.sort((a, b) => (a.progress ?? 0) - (b.progress ?? 0)));
-
-    const newGroups = {};
-    newObstacles.forEach((o) => {
-      if (!o) return;
-      const gKey = `${o.lane}:${o.type}`;
-      (newGroups[gKey] = newGroups[gKey] || []).push(o);
-    });
-
-    Object.entries(newGroups).forEach(([gKey, list]) => {
-      list.sort((a, b) => (a.progress ?? 0) - (b.progress ?? 0));
-      const prevList = prevGroups[gKey] || [];
-      list.forEach((o, idx) => {
-        const matched = prevList[idx];
-        o._dispKey = matched ? matched._dispKey : `obs_${mpObstacleKeySeq++}`;
-      });
-    });
-  }
+  // The server broadcasts state at ~12.5 Hz but we render at ~60 fps. Keep a
+  // small per-obstacle history, keyed by the server's stable obstacle id, and
+  // dead-reckon each hazard's progress every frame from its last known speed.
 
   function obstacleDisplayProgress(entry, now) {
     if (!entry) return null;
@@ -492,7 +469,7 @@ new p5(function(p) {
     // Cap how far we'll extrapolate so a dropped/late packet doesn't send the
     // obstacle flying past where the server actually has it.
     const elapsed = Math.min(Math.max(0, now - entry.currAt), 200);
-    return Math.max(0, Math.min(1, entry.currProgress + velocity * elapsed));
+    return Math.max(0, Math.min(MP_OBSTACLE_EXIT_PROGRESS, entry.currProgress + velocity * elapsed));
   }
 
   function applyMultiplayerState(state) {
@@ -514,10 +491,13 @@ new p5(function(p) {
     }
     const incomingObstacles = Array.isArray(state.obstacles) ? state.obstacles : [];
 
-    assignObstacleDisplayKeys(incomingObstacles);
+    // The server sends a stable id per hazard, so its motion history stays
+    // with the same hazard from spawn to the left edge, even when two hazards
+    // of the same type share a lane.
     const seenObstacleKeys = new Set();
     incomingObstacles.forEach((o) => {
       if (!o) return;
+      o._dispKey = (o.id === undefined || o.id === null) ? `obs_${mpObstacleKeySeq++}` : `obs_${o.id}`;
       const key = o._dispKey;
       seenObstacleKeys.add(key);
       const prevEntry = mpObstacleHistory[key];
@@ -1258,7 +1238,7 @@ new p5(function(p) {
 
   function drawMultiplayerObstacles() {
     if (!mpObstacles || !mpObstacles.length) return;
-    const localX = Math.round(100 * scaleX);
+    const localX = Math.round(MP_TRACK_PLAYER_X * scaleX);
     const s = sc;
 
     const now = performance.now();
@@ -1267,9 +1247,11 @@ new p5(function(p) {
       const historyEntry = mpObstacleHistory[o._dispKey];
       const progress = historyEntry
         ? obstacleDisplayProgress(historyEntry, now)
-        : Math.max(0, Math.min(1, o.progress ?? 0));
+        : Math.max(0, Math.min(MP_OBSTACLE_EXIT_PROGRESS, o.progress ?? 0));
       const cy = laneY(lane) + Math.round(11 * sc); // vertical center of lane sprite
-      const cx = p.lerp(W + 30 * scaleX, localX, Math.min(1, progress * 0.9 + 0.05));
+      // Progress 0 is the right edge, 1 is the lizard's x, and 1.2 is off the
+      // left edge, so hazards run across the whole screen like in solo.
+      const cx = p.lerp(MP_OBSTACLE_SPAWN_X * scaleX, localX, progress);
       if (cx < -80 * s || cx > W + 80 * s) continue;
       const bob = Math.sin(p.frameCount * 0.05 + lane * 0.35) * 0.8 * s;
 
@@ -1737,7 +1719,7 @@ new p5(function(p) {
   function getMultiplayerZonesForDraw() {
     if (!mpZones.length) return [];
     const dtMs = Math.min(160, Math.max(0, performance.now() - mpZoneSyncAt));
-    const drift = dtMs * (2.2 / 80); // server zone speed: 2.2 base px per 80 ms tick
+    const drift = dtMs * MP_TRACK_SCROLL_PX_PER_MS; // same base speed as the server's zones
     return mpZones.map((z) => {
       const laneA = Math.max(0, Math.min(LANE_COUNT - 1, Math.floor((Number(z.yTop) || 0) / 100)));
       const laneB = Math.max(laneA, Math.min(LANE_COUNT - 1, Math.floor(((Number(z.yBot) || 100) - 1) / 100)));

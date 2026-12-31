@@ -20,13 +20,13 @@ const FRENZY_SCORE_MULTIPLIER = 2;
 // Frenzy hazard tuning: zones spawn more often (but a cap stops them piling
 // over every lane) and hit a little harder; hazards move faster and spawn
 // denser. All are env-overridable so the balance can be tuned in simulation.
-const FRENZY_ZONE_COOLDOWN_MIN_TICKS = Number(process.env.FRENZY_ZONE_COOLDOWN_MIN_TICKS) || 70;
-const FRENZY_ZONE_COOLDOWN_MAX_TICKS = Number(process.env.FRENZY_ZONE_COOLDOWN_MAX_TICKS) || 130;
+const FRENZY_ZONE_COOLDOWN_MIN_TICKS = Number(process.env.FRENZY_ZONE_COOLDOWN_MIN_TICKS) || 30;
+const FRENZY_ZONE_COOLDOWN_MAX_TICKS = Number(process.env.FRENZY_ZONE_COOLDOWN_MAX_TICKS) || 70;
 const FRENZY_ZONE_HEAT_MULTIPLIER = Number(process.env.FRENZY_ZONE_HEAT_MULTIPLIER) || 1.15;
 const FRENZY_ZONE_MAX_CONCURRENT = Number(process.env.FRENZY_ZONE_MAX_CONCURRENT) || 5;
 const FRENZY_OBSTACLE_TRAVEL_MULTIPLIER = Number(process.env.FRENZY_OBSTACLE_TRAVEL_MULTIPLIER) || 0.7;
-const FRENZY_OBSTACLE_SPAWN_BASE = Number(process.env.FRENZY_OBSTACLE_SPAWN_BASE) || 0.1;
-const FRENZY_OBSTACLE_SPAWN_RAMP = Number(process.env.FRENZY_OBSTACLE_SPAWN_RAMP) || 0.1;
+const FRENZY_OBSTACLE_SPAWN_BASE = Number(process.env.FRENZY_OBSTACLE_SPAWN_BASE) || 0.16;
+const FRENZY_OBSTACLE_SPAWN_RAMP = Number(process.env.FRENZY_OBSTACLE_SPAWN_RAMP) || 0.12;
 const LANE_COUNT = 4;
 const TEMP_MIN = 8;
 const TEMP_MAX = 32;
@@ -83,10 +83,27 @@ const RANKED_MATCHMAKING_MAX_DIFFS = [
 // ── Environment hazards (rats/stoats/cats) ──────────────────────────
 // Obstacles are modeled in ticks, not pixels, so they render consistently
 // across clients regardless of screen size.
-const OBSTACLE_TRAVEL_TICKS = Number(process.env.OBSTACLE_TRAVEL_TICKS) || 60; // ~3s at 20 ticks/sec
-const OBSTACLE_WARMUP_TICKS = Number(process.env.OBSTACLE_WARMUP_TICKS) || 60; // grace period at match start
-const OBSTACLE_MAX_CONCURRENT = Number(process.env.OBSTACLE_MAX_CONCURRENT) || 3;
-const OBSTACLE_CAT_UNLOCK_TICKS = Number(process.env.OBSTACLE_CAT_UNLOCK_TICKS) || 1800; // ~90s before cats appear
+const OBSTACLE_TRAVEL_TICKS = Number(process.env.OBSTACLE_TRAVEL_TICKS) || 60; // ~4.8s at 12.5 ticks/sec
+const OBSTACLE_WARMUP_TICKS = Number(process.env.OBSTACLE_WARMUP_TICKS) || 20; // short grace period at match start
+const OBSTACLE_MAX_CONCURRENT = Number(process.env.OBSTACLE_MAX_CONCURRENT) || 10;
+const OBSTACLE_CAT_UNLOCK_TICKS = Number(process.env.OBSTACLE_CAT_UNLOCK_TICKS) || 600; // cats appear after ~48s
+// Normal-time hazard curve, closer to solo difficulty: about 0.7 hazards/sec
+// at first, rising to about 1.4/sec once the ramp finishes (~72s in).
+const OBSTACLE_SPAWN_BASE = Number(process.env.OBSTACLE_SPAWN_BASE) || 0.055;
+const OBSTACLE_SPAWN_RAMP = Number(process.env.OBSTACLE_SPAWN_RAMP) || 0.085;
+const OBSTACLE_SPAWN_RAMP_TICKS = Number(process.env.OBSTACLE_SPAWN_RAMP_TICKS) || 900;
+const OBSTACLE_LANE_BUSY_AGE = Number(process.env.OBSTACLE_LANE_BUSY_AGE) || 0.45;
+// Normal thermal zone cadence: one zone every 3.6-9.5 seconds.
+const ZONE_COOLDOWN_MIN_TICKS = Number(process.env.ZONE_COOLDOWN_MIN_TICKS) || 45;
+const ZONE_COOLDOWN_MAX_TICKS = Number(process.env.ZONE_COOLDOWN_MAX_TICKS) || 119;
+
+// ── Track geometry (base 800px track) ───────────────────────────────
+// Obstacles and thermal zones scroll at the same speed, like in solo play.
+const TRACK_PLAYER_X = 100;
+const OBSTACLE_SPAWN_X = 820;
+// Progress 1.0 = hazard at the lizard; 1.2 = hazard fully off the left edge.
+const OBSTACLE_EXIT_PROGRESS = 1.2;
+const TRACK_SCROLL_PX_PER_TICK = (OBSTACLE_SPAWN_X - TRACK_PLAYER_X) / OBSTACLE_TRAVEL_TICKS;
 
 module.exports = {
   TICK_MS,
@@ -141,5 +158,15 @@ module.exports = {
   OBSTACLE_TRAVEL_TICKS,
   OBSTACLE_WARMUP_TICKS,
   OBSTACLE_MAX_CONCURRENT,
-  OBSTACLE_CAT_UNLOCK_TICKS
+  OBSTACLE_CAT_UNLOCK_TICKS,
+  OBSTACLE_SPAWN_BASE,
+  OBSTACLE_SPAWN_RAMP,
+  OBSTACLE_SPAWN_RAMP_TICKS,
+  OBSTACLE_LANE_BUSY_AGE,
+  ZONE_COOLDOWN_MIN_TICKS,
+  ZONE_COOLDOWN_MAX_TICKS,
+  TRACK_PLAYER_X,
+  OBSTACLE_SPAWN_X,
+  OBSTACLE_EXIT_PROGRESS,
+  TRACK_SCROLL_PX_PER_TICK
 };
