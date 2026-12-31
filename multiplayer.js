@@ -732,12 +732,17 @@ function getSelectedServerUrl() {
   return null;
 }
 
+const MP_LOG_MAX_ENTRIES = 60;
 function logMultiplayer(message) {
   if (!mpLogList) return;
   const item = document.createElement('div');
   item.textContent = message;
   mpLogList.appendChild(item);
-  item.scrollIntoView({ block: 'end' });
+  // Keep the log small: a long session must not grow the DOM without bound.
+  while (mpLogList.childNodes && mpLogList.childNodes.length > MP_LOG_MAX_ENTRIES) {
+    mpLogList.removeChild(mpLogList.firstChild);
+  }
+  if (typeof item.scrollIntoView === 'function') item.scrollIntoView({ block: 'end' });
 }
 
 function setStatus(text, type = 'info') {

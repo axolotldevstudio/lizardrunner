@@ -22,6 +22,20 @@ const { createProfileService, isGuestProfileId, makeGuestProfileId } = require('
 const { resolvePublicUsername, fallbackUsername } = require('./names');
 const os = require('os');
 const crypto = require('crypto');
+const SERVER_VERSION = require('./package.json').version;
+
+function verboseLogs() {
+  return process.env.VERBOSE_LOGS === 'true' || process.env.DEBUG === 'true' || process.env.NODE_ENV === 'development';
+}
+
+function withTimeout(promise, ms, label = 'timeout') {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(label)), ms);
+    if (timer.unref) timer.unref();
+  });
+  return Promise.race([Promise.resolve(promise), timeout]).finally(() => clearTimeout(timer));
+}
 
 function normalizePublicUsername(value) {
   if (!value || typeof value !== 'string') return null;
@@ -45,6 +59,17 @@ function createServerInstance(port = process.env.PORT || 3001) {
   // Request bodies are tiny (inputs, scores, error reports). Cap them so a
   // large body cannot waste server memory.
   app.use(express.json({ limit: '16kb' }));
+  // Only trust proxy headers when an operator opts in (for example behind a
+  // Cloudflare Tunnel or a local reverse proxy). Default: direct connections.
+  if (process.env.TRUST_PROXY) {
+    const raw = process.env.TRUST_PROXY;
+    app.set('trust proxy', /^\d+$/.test(raw) ? Number(raw) : raw === 'true' ? 1 : raw);
+  }
+  app.use((req, res, next) => {
+    res.header('X-Content-Type-Options', 'nosniff');
+    res.header('Referrer-Policy', 'no-referrer');
+    next();
+  });
 
   const useHttps = process.env.USE_HTTPS === 'true' || port === 443;
   const tlsKeyPath = process.env.TLS_KEY_PATH || '/etc/letsencrypt/live/ec2-54-144-242-242.compute-1.amazonaws.com/privkey.pem';
@@ -59,6 +84,8 @@ function createServerInstance(port = process.env.PORT || 3001) {
   } else {
     httpServer = http.createServer(app);
   }
+  httpServer.keepAliveTimeout = 65000;
+  httpServer.headersTimeout = 66000;
   const allowedOrigins = (
   process.env.ALLOWED_ORIGINS ||
   'https://lizardrunnerdev.pages.dev,https://9d8354d9.lizardrunnerdev.pages.dev,http://127.0.0.1:3000,http://localhost:3000,http://localhost:5500,https://lizardrunner.xyz,https://www.lizardrunner.xyz'
@@ -125,12 +152,18 @@ function createServerInstance(port = process.env.PORT || 3001) {
   };
 
   const io = new Server(httpServer, {
+    // Small JSON state messages compress poorly, so per-message deflate only
+    // burns CPU. Disable it and cap frames so one client cannot send huge data.
+    serveClient: false,
+    perMessageDeflate: false,
+    httpCompression: false,
+    maxHttpBufferSize: 16 * 1024,
+    pingInterval: 20000,
+    pingTimeout: 15000,
     cors: {
       origin: (origin, callback) => {
-        console.log('[CORS] Request from:', origin);
-
+        if (verboseLogs()) console.log('[CORS] Request from:', origin);
         if (isAllowedOrigin(origin)) {
-          console.log('[CORS] Allowed:', origin);
           callback(null, true);
         } else {
           console.error('[CORS] Blocked:', origin);
@@ -158,7 +191,8 @@ function createServerInstance(port = process.env.PORT || 3001) {
 
   // Lightweight health endpoint for load/availability checks
   app.get('/health', (req, res) => {
-    res.json({ status: 'ok', ts: Date.now() });
+    res.set('Cache-Control', 'no-store');
+    res.json({ status: 'ok', ts: Date.now(), uptime: Math.round(process.uptime()), matches: matches.size });
   });
 
   initFirebase();
@@ -176,6 +210,74 @@ function createServerInstance(port = process.env.PORT || 3001) {
   const playersByResumeToken = new Map();
   const matches = new Map();
   const timers = new Set();
+
+  // ── HTTP micro-cache, ETag and rate limiting helpers ───────────────
+  // Board responses are cached for a few seconds. This cuts repeated Firebase
+  // reads and database bills when many players open the leaderboard together.
+  // Tests run with caching off unless HTTP_CACHE_MS is set.
+  const boardCache = new Map();
+  function boardTtlMs(baseMs) {
+    if (process.env.HTTP_CACHE_MS !== undefined && process.env.HTTP_CACHE_MS !== '') {
+      const forced = Number(process.env.HTTP_CACHE_MS);
+      if (Number.isFinite(forced)) return Math.max(0, forced);
+    }
+    return process.env.NODE_ENV === 'test' ? 0 : baseMs;
+  }
+  function invalidateBoardCache(prefix = '') {
+    for (const key of [...boardCache.keys()]) {
+      if (!prefix || key.startsWith(prefix)) boardCache.delete(key);
+    }
+  }
+  async function loadCached(key, ttlMs, loader) {
+    const existing = boardCache.get(key);
+    const now = Date.now();
+    if (existing && existing.pending) return existing.pending;
+    if (ttlMs > 0 && existing && existing.ok && now - existing.at < ttlMs) return existing;
+    const entry = { at: 0, ok: false, etag: '', value: null, pending: null };
+    entry.pending = (async () => {
+      try {
+        const value = await loader();
+        entry.value = value;
+        entry.ok = true;
+        entry.at = Date.now();
+        entry.etag = `"${crypto.createHash('sha1').update(JSON.stringify(value)).digest('hex').slice(0, 16)}"`;
+        return entry;
+      } finally {
+        entry.pending = null;
+      }
+    })();
+    boardCache.set(key, entry);
+    return entry.pending;
+  }
+  async function sendBoardJson(req, res, cacheKey, ttlMs, loader) {
+    const entry = await loadCached(cacheKey, ttlMs, loader);
+    res.set('Cache-Control', ttlMs > 0
+      ? `public, max-age=${Math.max(1, Math.floor(ttlMs / 1000))}, stale-while-revalidate=10`
+      : 'no-cache');
+    if (entry.etag) res.set('ETag', entry.etag);
+    if (entry.etag && req.headers['if-none-match'] === entry.etag) {
+      res.status(304).end();
+      return;
+    }
+    res.json(entry.value);
+  }
+
+  const httpHits = new Map();
+  function allowHttp(ip, bucket, limit, windowMs) {
+    const key = `${bucket}:${ip || 'unknown'}`;
+    const now = Date.now();
+    let hit = httpHits.get(key);
+    if (!hit || now - hit.start > windowMs) {
+      hit = { count: 0, start: now };
+      httpHits.set(key, hit);
+    }
+    hit.count += 1;
+    return hit.count <= limit;
+  }
+  function rateLimited(res, message = 'Too many requests. Wait a moment and try again.') {
+    res.set('Retry-After', '30');
+    res.status(429).json({ error: message });
+  }
 
   function removePlayerMappings(player) {
     playersByFirebaseUid.delete(player.firebaseUid);
@@ -215,7 +317,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
         auth = {};
       }
     }
-    const idToken = typeof auth.idToken === 'string' ? auth.idToken : null;
+    const idToken = typeof auth.idToken === 'string' && auth.idToken.length <= 4096 ? auth.idToken : null;
     let firebaseUid = null;
     let isGuest = false;
     const adminClient = getAdmin();
@@ -239,7 +341,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
     }
 
     let resumedGuest = null;
-    if (!firebaseUid && typeof auth.resumeToken === 'string') {
+    if (!firebaseUid && typeof auth.resumeToken === 'string' && auth.resumeToken.length <= 128) {
       const existing = playersByResumeToken.get(auth.resumeToken);
       if (existing && existing.isGuest) resumedGuest = existing;
     }
@@ -248,33 +350,15 @@ function createServerInstance(port = process.env.PORT || 3001) {
       isGuest = true;
     }
 
-    // Resolve a public username for the player from RTDB or a safe auth displayName fallback.
+    // One resolver path for every account. It reads users/{uid}/username first
+    // (one read) and then checks the other name sources in parallel, with a
+    // short cache so reconnects do not repeat database reads. The timeout guard
+    // stops a slow Firebase from holding the socket connection open.
     let displayName = null;
     try {
-      const rtdb = getRtdb();
-      if (rtdb) {
-        const snap = await rtdb.ref(`users/${firebaseUid}/username`).once('value');
-        displayName = normalizePublicUsername(snap.val()) || null;
-      }
+      displayName = normalizePublicUsername(await withTimeout(resolvePublicUsername(firebaseUid), 2500, 'username_timeout'));
     } catch (err) {
-      console.warn('Failed to fetch username from RTDB:', err && err.message ? err.message : String(err));
-    }
-
-    if (!displayName) {
-      try {
-        displayName = normalizePublicUsername(await resolvePublicUsername(firebaseUid)) || null;
-      } catch (err) {
-        // Older accounts can be missing a username; next fallbacks handle it.
-      }
-    }
-
-    if (!displayName && adminClient && adminClient.auth) {
-      try {
-        const userRecord = await adminClient.auth().getUser(firebaseUid);
-        displayName = normalizePublicUsername(userRecord.displayName) || null;
-      } catch (err) {
-        // ignore
-      }
+      console.warn('[SERVER] Username lookup failed:', err && err.message ? err.message : String(err));
     }
 
     // Guests (no account) may send a temporary local name. It is cleaned the
@@ -293,7 +377,17 @@ function createServerInstance(port = process.env.PORT || 3001) {
       playersByFirebaseUid.set(firebaseUid, player);
     } else {
       player.displayName = displayName || player.displayName || 'Player';
+      const oldSocket = player.socket;
       player.attachSocket(socket);
+      // Same account opened a new connection (refresh or another tab): close
+      // the old socket so it stops receiving state and its resources are freed.
+      // The old socket's disconnect handler ignores replaced sockets.
+      if (oldSocket && oldSocket !== socket && oldSocket.connected) {
+        try {
+          if (player.match) oldSocket.leave(player.match.id);
+          oldSocket.disconnect(true);
+        } catch (err) {}
+      }
     }
     player.isGuest = isGuest;
 
@@ -306,19 +400,26 @@ function createServerInstance(port = process.env.PORT || 3001) {
       player.profileId = firebaseUid;
     } else {
       const guestKey = typeof auth.profileKey === 'string' ? auth.profileKey : null;
+      // A slow database must not hang the socket connection. On timeout the
+      // guest still connects with an in-memory profile id.
+      const safeRegister = (id) => withTimeout(
+        profiles.registerGuest(id, player.displayName, guestKey),
+        2500,
+        'guest_profile_timeout'
+      ).catch(() => false);
       try {
         if (!player.profileId) {
           const fromAuth = typeof auth.profileId === 'string' && isGuestProfileId(auth.profileId) ? auth.profileId : null;
-          const claimed = fromAuth ? await profiles.registerGuest(fromAuth, player.displayName, guestKey) : false;
+          const claimed = fromAuth ? await safeRegister(fromAuth) : false;
           if (claimed) {
             player.profileId = fromAuth;
           } else {
             const fresh = makeGuestProfileId();
-            await profiles.registerGuest(fresh, player.displayName, guestKey);
+            await safeRegister(fresh);
             player.profileId = fresh;
           }
         } else {
-          await profiles.registerGuest(player.profileId, player.displayName, guestKey);
+          await safeRegister(player.profileId);
         }
       } catch (err) {
         console.warn('[SERVER] Guest profile save failed:', err && err.message ? err.message : err);
@@ -356,6 +457,14 @@ function createServerInstance(port = process.env.PORT || 3001) {
       rooms: roomsByCode.size,
       region: process.env.SERVER_REGION || process.env.SERVER_ID || 'global'
     };
+  }
+
+  function countConnectedPlayers() {
+    let online = 0;
+    playersByFirebaseUid.forEach((p) => {
+      if (p && p.socket && p.socket.connected) online += 1;
+    });
+    return online;
   }
 
   function makeRoomCode() {
@@ -516,25 +625,43 @@ function createServerInstance(port = process.env.PORT || 3001) {
     res.send('Lizard Runner PvP server is running.');
   });
 
-  app.get('/health', (req, res) => {
-    res.json({ status: 'ok', timestamp: Date.now() });
-  });
-
   app.get('/status', (req, res) => {
+    let avgTickWorkMs = 0;
+    let tickSamples = 0;
+    let spectatorSeats = 0;
+    let stateHz = 0;
+    matches.forEach((match) => {
+      if (!match) return;
+      avgTickWorkMs += Number(match.tickWorkMsAvg) || 0;
+      tickSamples += 1;
+      spectatorSeats += match.spectators ? match.spectators.size : 0;
+      const tickRate = Number(match.tickRate) || 12.5;
+      const every = Math.max(1, Number(match.broadcastFrequency) || 1);
+      stateHz += tickRate / every;
+    });
     const health = {
-      players: playersByFirebaseUid.size,
+      status: 'ok',
+      version: SERVER_VERSION,
+      players: countConnectedPlayers(),
+      trackedPlayers: playersByFirebaseUid.size,
       matches: matches.size,
       rooms: roomsByCode.size,
+      spectators: spectatorSeats,
+      queue: matchmaking.getQueueSnapshot(),
+      avgTickWorkMs: tickSamples ? Number((avgTickWorkMs / tickSamples).toFixed(2)) : 0,
+      stateHz: Number(stateHz.toFixed(2)),
       region: process.env.SERVER_REGION || process.env.SERVER_ID || 'global',
       uptime: `${process.uptime().toFixed(1)}s`,
       memory: process.memoryUsage(),
       cpu: os.platform() === 'win32' ? 'unsupported' : os.loadavg(),
       timestamp: Date.now()
     };
+    res.set('Cache-Control', 'no-store');
     res.json(health);
   });
 
   app.get('/matchmaking/queue', (req, res) => {
+    res.set('Cache-Control', 'no-store');
     res.json({
       serverId: process.env.SERVER_ID || os.hostname(),
       queue: matchmaking.getQueueSnapshot(),
@@ -589,11 +716,40 @@ function createServerInstance(port = process.env.PORT || 3001) {
     return Math.max(1, Math.min(parsed, 20));
   }
 
+  async function loadSinglePlayerBoard(limit) {
+    const adminClient = getAdmin();
+    const rtdb = getRtdb();
+    if (!adminClient || !rtdb) {
+      const err = new Error('Firebase services unavailable');
+      err.statusCode = 503;
+      throw err;
+    }
+    // Read a few extra rows so hidden score-0 entries do not take up slots.
+    const snap = await rtdb.ref('leaderboard').orderByChild('score').limitToLast(limit + 5).once('value');
+    if (!snap.exists()) return [];
+    const rows = Object.entries(snap.val() || {})
+      .map(([uid, entry]) => ({
+        username: normalizePublicUsername(entry && entry.username) || normalizePublicUsername(entry && entry.displayName) || null,
+        score: Number(entry && entry.score) || 0,
+        uid: (entry && entry.uid) || uid,
+        updatedAt: (entry && entry.updatedAt) || null,
+      }))
+      .filter((row) => row.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
+    // Missing names are looked up in parallel so one request waits once.
+    await Promise.all(rows.map(async (row) => {
+      if (row.username) return;
+      row.username = (row.uid && normalizePublicUsername(await resolvePublicUsername(row.uid)))
+        || (row.uid ? fallbackUsername(row.uid) : 'Player');
+    }));
+    return rows;
+  }
+
   app.get('/leaderboard/multiplayer', async (req, res) => {
     try {
       const limit = parseLeaderboardLimit(req.query.limit);
-      const rows = await fetchMultiplayerLeaderboard(limit);
-      res.json(rows);
+      await sendBoardJson(req, res, `mp:${limit}`, boardTtlMs(10000), () => fetchMultiplayerLeaderboard(limit));
     } catch (err) {
       console.error('[SERVER] Failed to serve multiplayer leaderboard:', err);
       res.status(500).json({ error: 'Failed to load multiplayer leaderboard' });
@@ -603,37 +759,11 @@ function createServerInstance(port = process.env.PORT || 3001) {
   app.get('/leaderboard/singleplayer', async (req, res) => {
     try {
       const limit = parseLeaderboardLimit(req.query.limit);
-      const adminClient = getAdmin();
-      const rtdb = getRtdb();
-
-      if (!adminClient || !rtdb) {
+      await sendBoardJson(req, res, `sp:${limit}`, boardTtlMs(8000), () => loadSinglePlayerBoard(limit));
+    } catch (err) {
+      if (err && err.statusCode === 503) {
         return res.status(503).json({ error: 'Firebase services unavailable' });
       }
-
-      const snap = await rtdb.ref('leaderboard').orderByChild('score').limitToLast(limit).once('value');
-      if (!snap.exists()) {
-        return res.json([]);
-      }
-
-      const rows = Object.entries(snap.val() || {})
-        .map(([uid, entry]) => ({
-          username: normalizePublicUsername(entry && entry.username) || normalizePublicUsername(entry && entry.displayName) || null,
-          score: Number(entry && entry.score) || 0,
-          uid: (entry && entry.uid) || uid,
-          updatedAt: (entry && entry.updatedAt) || null,
-        }))
-        .filter((row) => row.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, limit);
-
-      for (const row of rows) {
-        if (row.username) continue;
-        row.username = (row.uid && normalizePublicUsername(await resolvePublicUsername(row.uid)))
-          || (row.uid ? fallbackUsername(row.uid) : 'Player');
-      }
-
-      res.json(rows);
-    } catch (err) {
       console.error('[SERVER] Failed to serve single-player leaderboard:', err);
       res.status(500).json({ error: 'Failed to load single-player leaderboard' });
     }
@@ -665,6 +795,9 @@ function createServerInstance(port = process.env.PORT || 3001) {
       if (!verifiedUid || verifiedUid !== uid) {
         return res.status(401).json({ error: 'Unauthorized score submission' });
       }
+      // Limit writes per verified account, not per IP: many players can share
+      // one IP behind a tunnel or home router.
+      if (!allowHttp(`uid:${verifiedUid}`, 'score-sp', 20, 60000)) return rateLimited(res);
 
       const userSnap = await rtdb.ref(`users/${verifiedUid}/username`).once('value');
       const usernameValue = normalizePublicUsername(userSnap.val())
@@ -691,6 +824,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
         score: scoreValue,
         updatedAt: Date.now(),
       });
+      invalidateBoardCache('sp:');
 
       res.json({
         updated: true,
@@ -740,17 +874,19 @@ function createServerInstance(port = process.env.PORT || 3001) {
       if (!rtdb) return res.json({ date, rows: [], available: false });
       const parsed = Number.parseInt(req.query.limit, 10);
       const limit = Number.isFinite(parsed) ? Math.max(1, Math.min(parsed, DAILY_BOARD_MAX_ROWS)) : 10;
-      const snap = await rtdb.ref(`daily/${date}`).once('value');
-      const rows = Object.values(snap.val() || {})
-        .map((entry) => ({
-          name: normalizePublicUsername(entry && entry.name) || 'Player',
-          score: Math.floor(Number(entry && entry.score) || 0),
-          updatedAt: (entry && entry.updatedAt) || null,
-        }))
-        .filter((row) => row.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, limit);
-      res.json({ date, rows, available: true });
+      await sendBoardJson(req, res, `daily:${date}:${limit}`, boardTtlMs(5000), async () => {
+        const snap = await rtdb.ref(`daily/${date}`).once('value');
+        const rows = Object.values(snap.val() || {})
+          .map((entry) => ({
+            name: normalizePublicUsername(entry && entry.name) || 'Player',
+            score: Math.floor(Number(entry && entry.score) || 0),
+            updatedAt: (entry && entry.updatedAt) || null,
+          }))
+          .filter((row) => row.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, limit);
+        return { date, rows, available: true };
+      });
     } catch (err) {
       console.error('[SERVER] Failed to load daily board:', err);
       res.status(500).json({ error: 'Failed to load daily board' });
@@ -762,14 +898,10 @@ function createServerInstance(port = process.env.PORT || 3001) {
       const rtdb = getRtdb();
       const adminClient = getAdmin();
       if (!rtdb) return res.status(503).json({ error: 'Daily board unavailable' });
-      if (!allowDailySubmit(req.ip || 'unknown')) {
-        return res.status(429).json({ error: 'Too many daily board submissions. Try again in a minute.' });
-      }
+      // Very loose IP guard for floods; the real per-player limit is keyed by
+      // the verified account or guest id below, so shared IPs are not throttled.
+      if (!allowHttp(req.ip, 'daily-score-ip', 600, 60000)) return rateLimited(res);
       const body = req.body || {};
-      const scoreValue = Math.floor(Number(body.score));
-      if (!Number.isFinite(scoreValue) || scoreValue <= 0 || scoreValue > MAX_SINGLEPLAYER_SCORE) {
-        return res.status(400).json({ error: 'Score is not plausible' });
-      }
       let name = normalizePublicUsername(body.name) || 'Guest';
       let key;
       const idToken = typeof body.idToken === 'string' ? body.idToken : null;
@@ -795,6 +927,13 @@ function createServerInstance(port = process.env.PORT || 3001) {
         }
         key = `g_${guestId}`;
       }
+      if (!allowDailySubmit(key)) {
+        return res.status(429).json({ error: 'Too many daily board submissions. Try again in a minute.' });
+      }
+      const scoreValue = Math.floor(Number(body.score));
+      if (!Number.isFinite(scoreValue) || scoreValue <= 0 || scoreValue > MAX_SINGLEPLAYER_SCORE) {
+        return res.status(400).json({ error: 'Score is not plausible' });
+      }
       const date = getUtcDayKey();
       const dayRef = rtdb.ref(`daily/${date}`);
       const daySnap = await dayRef.once('value');
@@ -805,19 +944,76 @@ function createServerInstance(port = process.env.PORT || 3001) {
       if (isNewKey && Object.keys(dayRows).length >= DAILY_BOARD_MAX_ENTRIES) {
         return res.status(429).json({ error: 'Daily board is full for today. Try again tomorrow.' });
       }
+      let updated = false;
+      let savedScore = prevBest;
       if (scoreValue > prevBest) {
-        await rtdb.ref(`daily/${date}/${key}`).set({ name, score: scoreValue, updatedAt: Date.now() });
+        // Atomic best-score update: two fast submissions cannot overwrite a higher score.
+        const tx = await rtdb.ref(`daily/${date}/${key}`).transaction((current) => {
+          const best = Number(current && current.score) || 0;
+          savedScore = Math.max(savedScore, best);
+          if (scoreValue <= best) return; // abort: a higher score was saved meanwhile
+          return { name, score: scoreValue, updatedAt: Date.now() };
+        });
+        if (tx && tx.committed !== false) {
+          updated = true;
+          savedScore = scoreValue;
+          invalidateBoardCache('daily:');
+        } else if (tx && tx.snapshot && typeof tx.snapshot.val === 'function') {
+          const val = tx.snapshot.val() || {};
+          savedScore = Math.max(savedScore, Number(val.score) || 0);
+        }
       }
-      res.json({ updated: scoreValue > prevBest, date, name, score: Math.max(prevBest, scoreValue) });
+      res.json({ updated, date, name, score: savedScore });
     } catch (err) {
       console.error('[SERVER] Failed to save daily score:', err);
       res.status(500).json({ error: 'Failed to save daily score' });
     }
   });
 
+  // Periodic memory sweep and stale-lobby janitor (not started in tests).
+  let sweepTimer = null;
+  if (process.env.NODE_ENV !== 'test') {
+    sweepTimer = setInterval(() => {
+      const now = Date.now();
+      [httpHits, dailySubmitHits, clientErrorHits].forEach((map) => {
+        for (const [key, entry] of map) {
+          if (!entry || now - (entry.start || entry.at || 0) > 10 * 60 * 1000) map.delete(key);
+        }
+      });
+      for (const [key, entry] of boardCache) {
+        if (!entry || (!entry.pending && now - (entry.at || 0) > 60 * 60 * 1000)) boardCache.delete(key);
+      }
+      for (const [id, lobby] of matchmaking.lobbies) {
+        if (!lobby) { matchmaking.lobbies.delete(id); continue; }
+        const humans = (lobby.players || []).filter((p) => p && !p.isBot && (!p.socket || p.socket.connected !== false));
+        const stale = humans.length === 0 || (lobby.status === 'waiting' && now - (lobby.createdAt || now) > 15 * 60 * 1000);
+        if (stale) {
+          lobby.stop?.();
+          matchmaking.lobbies.delete(id);
+          if (matchmaking.activeLobby === lobby) matchmaking.activeLobby = null;
+        }
+      }
+    }, 60000);
+    if (sweepTimer.unref) sweepTimer.unref();
+  }
+
   io.on('connection', async (socket) => {
     const player = await getPlayer(socket);
-    console.log('connected:', player.id, 'firebaseUid=', player.firebaseUid, 'socketId=', player.socketId);
+    if (verboseLogs()) console.log('connected:', player.id, 'firebaseUid=', player.firebaseUid, 'socketId=', player.socketId);
+
+    // Light per-socket limits for event floods (room spam, matchmaking spam).
+    const socketLimits = {};
+    function allowSocketEvent(bucket, limit, windowMs) {
+      const now = Date.now();
+      const hit = socketLimits[bucket] || { count: 0, start: now };
+      if (now - hit.start > windowMs) {
+        hit.count = 0;
+        hit.start = now;
+      }
+      hit.count += 1;
+      socketLimits[bucket] = hit;
+      return hit.count <= limit;
+    }
 
     socket.emit('connected', {
       playerId: player.id,
@@ -832,6 +1028,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
 
     socket.on('find_match', async (payload = {}) => {
       try {
+        if (!allowSocketEvent('find_match', 20, 5000)) return;
         leaveRematch(player);
         // Searching public matchmaking leaves a private friend room first.
         if (player.lobby && player.lobby.isPrivate) {
@@ -885,16 +1082,20 @@ function createServerInstance(port = process.env.PORT || 3001) {
     });
 
     socket.on('ping', (payload) => {
-      socket.emit('pong', payload);
+      // Echo the client timestamp and add the server clock for clock sync.
+      const sentAt = payload && typeof payload === 'object' ? Number(payload.clientSentAt) : 0;
+      socket.emit('pong', { clientSentAt: Number.isFinite(sentAt) ? sentAt : 0, serverNow: Date.now() });
     });
 
     socket.on('cancel_find', () => {
+      if (!allowSocketEvent('cancel_find', 40, 10000)) return;
       // Invalidate any ranked search still waiting on its Elo read.
       player.searchToken = (player.searchToken || 0) + 1;
       matchmaking.leaveQueue(player);
     });
 
     socket.on('get_server_info', () => {
+      if (!allowSocketEvent('get_server_info', 30, 10000)) return;
       socket.emit('server_info', getServerInfo());
     });
 
@@ -1000,6 +1201,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
     // ── Private friend rooms (2-4 players, code or link) ─────────────
     socket.on('create_room', () => {
       try {
+        if (!allowSocketEvent('create_room', 10, 60000)) return;
         if (player.match) return;
         if (player.lobby && player.lobby.isPrivate) {
           socket.emit('room_created', { code: player.lobby.roomCode });
@@ -1025,6 +1227,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
 
     socket.on('join_room', (payload = {}) => {
       try {
+        if (!allowSocketEvent('join_room', 30, 10000)) return;
         const code = String((payload && payload.code) || '').trim().toUpperCase().slice(0, 8);
         if (!code) return;
         const lobby = roomsByCode.get(code);
@@ -1057,6 +1260,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
     });
 
     socket.on('leave_room', () => {
+      if (!allowSocketEvent('leave_room', 30, 10000)) return;
       const lobby = player.lobby;
       if (!lobby || !lobby.isPrivate) return;
       const oldCode = lobby.roomCode;
@@ -1066,6 +1270,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
     });
 
     socket.on('room_start', () => {
+      if (!allowSocketEvent('room_start', 15, 10000)) return;
       const lobby = player.lobby;
       if (!lobby || !lobby.isPrivate) return;
       if (lobby.hostId !== player.id) {
@@ -1077,6 +1282,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
 
     // ── Spectator links ──────────────────────────────────────────────
     socket.on('spectate', (payload = {}) => {
+      if (!allowSocketEvent('spectate', 30, 10000)) return;
       const matchId = String((payload && payload.matchId) || '').trim().slice(0, 64);
       if (!matchId) return;
       const match = matches.get(matchId);
@@ -1089,6 +1295,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
 
     // ── Rematch with the same rival ──────────────────────────────────
     socket.on('rematch_request', () => {
+      if (!allowSocketEvent('rematch_request', 30, 10000)) return;
       const entry = player.rematchEntry;
       if (!entry || rematchEntries.get(entry.id) !== entry || !entry.humans.includes(player)) {
         socket.emit('rematch_unavailable', { reason: 'Rematch is not available. Press New Match to play again.' });
@@ -1117,6 +1324,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
 
     socket.on('get_ranked_profile', async () => {
       try {
+        if (!allowSocketEvent('get_ranked_profile', 15, 10000)) return;
         const rtdb = getRtdb();
         if (!rtdb || player.isGuest) {
           // Guests have no ranked profile (their id changes every session).
@@ -1139,27 +1347,43 @@ function createServerInstance(port = process.env.PORT || 3001) {
       }
     });
 
-    socket.on('input', (payload) => {
-      // Basic validation and rate limiting happen in Player.applyInput / Match.handleInput
+    // Shared input path: keep only known safe fields, then hand to the match.
+    function processInput(payload) {
       if (!payload || typeof payload !== 'object') return;
-      // Prevent malformed input types
-      if (typeof payload.type !== 'string') return;
+      if (typeof payload.type !== 'string' || payload.type.length > 24) return;
+      if (payload.seq !== undefined && !Number.isInteger(payload.seq)) return;
+      if (payload.lane !== undefined && typeof payload.lane !== 'number') return;
+      if (payload.active !== undefined && typeof payload.active !== 'boolean') return;
       player.updateLastSeen();
-      if (process.env.DEBUG === 'true' || process.env.NODE_ENV === 'development') {
-        console.log(`[INPUT] from ${player.id} (${player.firebaseUid}) payload=`, payload);
-      }
-      if (player.match) {
-        player.match.handleInput(player.firebaseUid, payload);
-      }
+      if (!player.match) return;
+      const clean = { type: payload.type };
+      if (payload.seq !== undefined) clean.seq = payload.seq;
+      if (payload.lane !== undefined) clean.lane = payload.lane;
+      if (payload.active !== undefined) clean.active = payload.active;
+      player.match.handleInput(player.firebaseUid, clean);
+    }
+
+    socket.on('input', (payload) => {
+      processInput(payload);
+    });
+
+    // Several quick actions (for example lane change + jump) can arrive in one
+    // packet, which saves WebSocket frames on mobile and slow links.
+    socket.on('input_batch', (payload) => {
+      if (!allowSocketEvent('input_batch', 120, 5000)) return;
+      const list = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.inputs) ? payload.inputs : null);
+      if (!list) return;
+      const count = Math.min(list.length, 8);
+      for (let i = 0; i < count; i += 1) processInput(list[i]);
     });
 
     socket.on('disconnect', () => {
-      console.log('disconnected:', player.id, 'socketId=', socket.id);
+      if (verboseLogs()) console.log('disconnected:', player.id, 'socketId=', socket.id);
       // If this player already reconnected (or opened another tab) with a newer
       // socket, ignore the old socket's disconnect. Otherwise we would detach
       // the live socket and later mark a still-connected player as dead.
       if (player.socket && player.socketId !== socket.id) {
-        console.log('[SERVER] Ignoring disconnect from replaced socket', socket.id);
+        if (verboseLogs()) console.log('[SERVER] Ignoring disconnect from replaced socket', socket.id);
         return;
       }
       if (player.lobby) {
@@ -1206,17 +1430,19 @@ function createServerInstance(port = process.env.PORT || 3001) {
     matches,
 
     close: () => new Promise((resolve) => {
-      timers.forEach((timer) => clearTimeout(timer));
-      timers.clear();
+      if (sweepTimer) {
+        clearInterval(sweepTimer);
+        sweepTimer = null;
+      }
 
-      matchmaking.lobbies.forEach((lobby) => {
-        lobby.cancelCountdown?.();
-      });
-
+      matchmaking.lobbies.forEach((lobby) => lobby.stop?.());
       matchmaking.lobbies.clear();
+      // Private room lobbies live in roomsByCode, not the queue list.
+      roomsByCode.forEach((lobby) => lobby.stop?.());
       roomsByCode.clear();
       activeRoomMatches.clear();
       matchRoomCodes.clear();
+      boardCache.clear();
 
       rematchEntries.forEach((entry) => {
         if (entry.timer) clearTimeout(entry.timer);
@@ -1224,13 +1450,19 @@ function createServerInstance(port = process.env.PORT || 3001) {
       });
       rematchEntries.clear();
 
+      // Stop matches and detach players first, so disconnect handlers do not
+      // schedule fresh reconnect timers while we are shutting down.
       matches.forEach((match) => {
         match.stop?.();
+        (match.players || []).forEach((p) => { if (p.match === match) p.match = null; });
       });
-
       matches.clear();
 
       io.of('/').disconnectSockets(true);
+
+      // Disconnect handlers may have queued cleanup timers; clear them last.
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
 
       io.close(() => {
         httpServer.close(() => resolve());
@@ -1258,6 +1490,30 @@ if (require.main === module) {
   }
 
   const server = createServerInstance(PORT);
+
+  // Graceful shutdown: stop every match/lobby timer, close sockets and the
+  // HTTP server. pm2 and systemd send SIGTERM on restart.
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[SERVER] ${signal} received, shutting down...`);
+    const hardExit = setTimeout(() => process.exit(1), 5000);
+    if (hardExit.unref) hardExit.unref();
+    Promise.resolve(server.close())
+      .then(() => process.exit(0))
+      .catch((err) => {
+        console.error('[SERVER] Shutdown error:', err && err.message ? err.message : err);
+        process.exit(1);
+      });
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  // Log unexpected async failures instead of losing them silently. Keep the
+  // process alive: one bad request or database call must not drop every match.
+  process.on('unhandledRejection', (reason) => {
+    console.error('[SERVER] Unhandled rejection:', reason && reason.stack ? reason.stack : reason);
+  });
 
   server.start()
     .then((port) => {

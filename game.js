@@ -273,6 +273,34 @@ let mpPingStatus = 'disconnected';
 let mpPingDebugEnabled = false;
 let mpObstacleHistory = {};
 let mpObstacleKeySeq = 0;
+// Extra smoothing state shared by the socket handlers and the p5 draw loop.
+let mpLastFrame = -1;
+let mpClockOffsetMs = 0;
+let mpLastStateAt = 0;
+let mpConnectionSlow = false;
+let mpZoneDrawCache = [];
+let mpInputQueue = [];
+let mpInputFlushScheduled = false;
+const REDUCED_MOTION = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  : false;
+
+function perfTrackingActive() {
+  return perfDebugVisible || window.CONFIG?.DEBUG === true;
+}
+
+// Server clock estimate: serverNow - local clock. Smooth the sample so one
+// slow packet does not make the match clock jump.
+function updateClockOffset(serverNow) {
+  const value = Number(serverNow);
+  if (!Number.isFinite(value) || value <= 0) return;
+  const sample = value - Date.now();
+  mpClockOffsetMs = mpClockOffsetMs ? mpClockOffsetMs * 0.8 + sample * 0.2 : sample;
+}
+
+function serverNowEstimate() {
+  return Date.now() + (Number.isFinite(mpClockOffsetMs) ? mpClockOffsetMs : 0);
+}
 let perfDebugVisible = false;
 let perfOverlayEl = null;
 let perfFrameCount = 0;
@@ -374,13 +402,15 @@ window.__lrAttachSocketPerfTracking = function(socket) {
   const originalEmit = socket.emit.bind(socket);
   socket.on = function(eventName, handler) {
     const wrappedHandler = (...args) => {
-      recordIncomingSocketMessage(eventName, args[0]);
+      // Measuring serializes every message, so only do it while the
+      // performance overlay is visible (or in debug mode).
+      if (perfTrackingActive()) recordIncomingSocketMessage(eventName, args[0]);
       return handler(...args);
     };
     return originalOn(eventName, wrappedHandler);
   };
   socket.emit = function(eventName, ...args) {
-    recordOutgoingSocketMessage(eventName, args[0]);
+    if (perfTrackingActive()) recordOutgoingSocketMessage(eventName, args[0]);
     return originalEmit(eventName, ...args);
   };
 };
@@ -411,6 +441,7 @@ new p5(function(p) {
   let mpTimeLeftMs = 0;
   let mpFrenzyLeftMs = 0;
   let mpClockAt = 0;
+  let mpClockAtServer = 0;
   let mpMatchDurationMs = 5 * 60 * 1000;
   let mpFrenzyBannerUntil = 0;
   let mpZones = [];
@@ -552,19 +583,32 @@ new p5(function(p) {
     const velocity = dt > 0 ? (entry.currProgress - entry.prevProgress) / dt : 0;
     // Cap how far we'll extrapolate so a dropped/late packet doesn't send the
     // obstacle flying past where the server actually has it.
-    const elapsed = Math.min(Math.max(0, now - entry.currAt), 200);
+    const elapsed = Math.min(Math.max(0, now - entry.currAt), 260);
     return Math.max(0, Math.min(MP_OBSTACLE_EXIT_PROGRESS, entry.currProgress + velocity * elapsed));
   }
 
   function applyMultiplayerState(state) {
     if (!multiplayerRunning || !state) return;
     const now = performance.now();
+    // Ignore duplicate or out-of-order snapshots so motion never jumps back.
+    if (typeof state.frame === 'number') {
+      if (state.frame <= mpLastFrame && mpLastFrame - state.frame < 100000) return;
+      mpLastFrame = state.frame;
+    }
+    mpLastStateAt = now;
+    mpConnectionSlow = false;
+    if (state.serverNow) updateClockOffset(state.serverNow);
+    if (state.tickMs) {
+      const tickMs = Number(state.tickMs);
+      if (tickMs > 0) mpServerTickRate = 1000 / tickMs;
+    }
     const snapshotTime = state.frame ?? now;
     const incomingPlayers = state.players || {};
     mpPlayers = incomingPlayers;
     // Match clock + Frenzy overtime from the server (old servers omit these).
     if (state.frenzy !== undefined || state.timeLeftMs !== undefined) {
       mpClockAt = now;
+      mpClockAtServer = Number(state.serverNow) || 0;
       mpTimeLeftMs = Math.max(0, Number(state.timeLeftMs || 0));
       mpFrenzyLeftMs = Math.max(0, Number(state.frenzyLeftMs || 0));
       if (state.frenzy) beginFrenzy();
@@ -573,31 +617,34 @@ new p5(function(p) {
       mpZones = state.zones;
       mpZoneSyncAt = now;
     }
-    const incomingObstacles = Array.isArray(state.obstacles) ? state.obstacles : [];
-
-    // The server sends a stable id per hazard, so its motion history stays
-    // with the same hazard from spawn to the left edge, even when two hazards
-    // of the same type share a lane.
-    const seenObstacleKeys = new Set();
-    incomingObstacles.forEach((o) => {
-      if (!o) return;
-      o._dispKey = (o.id === undefined || o.id === null) ? `obs_${mpObstacleKeySeq++}` : `obs_${o.id}`;
-      const key = o._dispKey;
-      seenObstacleKeys.add(key);
-      const prevEntry = mpObstacleHistory[key];
-      const progress = Number(o.progress ?? 0);
-      mpObstacleHistory[key] = {
-        prevProgress: prevEntry ? prevEntry.currProgress : progress,
-        prevAt: prevEntry ? prevEntry.currAt : now,
-        currProgress: progress,
-        currAt: now,
-      };
-    });
-    Object.keys(mpObstacleHistory).forEach((key) => {
-      if (!seenObstacleKeys.has(key)) delete mpObstacleHistory[key];
-    });
-
-    mpObstacles = incomingObstacles;
+    // Zones and hazards are sent every other tick (the server slims those
+    // frames) and move predictably, so keep the last ones when a state omits
+    // them and let dead reckoning fill the gap.
+    if (Array.isArray(state.obstacles)) {
+      const incomingObstacles = state.obstacles;
+      // The server sends a stable id per hazard, so its motion history stays
+      // with the same hazard from spawn to the left edge, even when two hazards
+      // of the same type share a lane.
+      const seenObstacleKeys = new Set();
+      incomingObstacles.forEach((o) => {
+        if (!o) return;
+        o._dispKey = (o.id === undefined || o.id === null) ? `obs_${mpObstacleKeySeq++}` : `obs_${o.id}`;
+        const key = o._dispKey;
+        seenObstacleKeys.add(key);
+        const prevEntry = mpObstacleHistory[key];
+        const progress = Number(o.progress ?? 0);
+        mpObstacleHistory[key] = {
+          prevProgress: prevEntry ? prevEntry.currProgress : progress,
+          prevAt: prevEntry ? prevEntry.currAt : now,
+          currProgress: progress,
+          currAt: now,
+        };
+      });
+      Object.keys(mpObstacleHistory).forEach((key) => {
+        if (!seenObstacleKeys.has(key)) delete mpObstacleHistory[key];
+      });
+      mpObstacles = incomingObstacles;
+    }
 
     Object.entries(incomingPlayers).forEach(([id, pl]) => {
       if (!pl) return;
@@ -635,14 +682,31 @@ new p5(function(p) {
       temp = Number((me.temp || TEMP_START).toFixed(1));
       const serverLane = Math.max(0, Math.min(LANE_COUNT - 1, Number(me.lane ?? tuatara.lane ?? 1)));
       tuatara.serverLane = serverLane;
-      if (tuatara.predictedLane == null) {
+      if (tuatara.y == null) tuatara.y = laneY(serverLane);
+      // Reconcile local prediction using the server's input ack. While a newer
+      // input is still in flight, keep the predicted lane so fast taps do not
+      // rubber-band back. Snap only when the server has processed everything,
+      // or when prediction is clearly off (rejected move or lost packet).
+      const predicted = Number.isFinite(tuatara.predictedLane) ? tuatara.predictedLane : serverLane;
+      const ackedSeq = Number(me.lastInputSeq);
+      const serverHasLatest = !Number.isFinite(ackedSeq) || ackedSeq >= (tuatara.inputSeq || 0);
+      const desync = Math.abs(predicted - serverLane);
+      // If an input packet was lost, the ack can stay behind forever. After
+      // half a second of waiting, realign to the server instead of drifting.
+      if (desync > 0 && !serverHasLatest) {
+        if (!tuatara.ackWaitSince) tuatara.ackWaitSince = now;
+      } else {
+        tuatara.ackWaitSince = 0;
+      }
+      const ackStuck = tuatara.ackWaitSince > 0 && (now - tuatara.ackWaitSince) > 500;
+      if (tuatara.predictedLane == null || (serverHasLatest && desync > 0) || desync > 1 || ackStuck) {
         tuatara.predictedLane = serverLane;
+        tuatara.visualLane = serverLane;
         tuatara.lane = serverLane;
         tuatara.targetY = laneY(serverLane);
-      }
-      if (tuatara.y == null) tuatara.y = laneY(serverLane);
-      if (Math.abs((tuatara.predictedLane ?? tuatara.lane ?? 0) - serverLane) <= 1) {
-        tuatara.targetY = laneY(tuatara.predictedLane ?? tuatara.lane ?? serverLane);
+        tuatara.ackWaitSince = 0;
+      } else {
+        tuatara.targetY = laneY(predicted);
       }
       tuatara.inBurrow = !!me.inBurrow;
       tuatara.jumpTimer = Math.max(0, Number(me.jumpActive || 0));
@@ -662,6 +726,7 @@ new p5(function(p) {
     if (durationMs > 0) {
       mpFrenzyLeftMs = durationMs;
       mpClockAt = performance.now();
+      mpClockAtServer = serverNowEstimate();
     }
     window.LRAudio?.play('frenzy');
   }
@@ -766,6 +831,7 @@ new p5(function(p) {
           if (payload?.clientSentAt) {
             updatePingMeasurement(Math.max(1, Date.now() - payload.clientSentAt), 'pong');
           }
+          if (payload?.serverNow) updateClockOffset(payload.serverNow);
         });
         socket.on('connect', () => {
           mpPingStatus = 'connecting';
@@ -794,6 +860,8 @@ new p5(function(p) {
         mpPingTimer = null;
       }
       mpPingTimer = setInterval(() => {
+        // Hidden tabs skip pings: no battery/network wake-ups while away.
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         if (socket.connected) {
           mpPingStatus = 'connecting';
           socket.emit('ping', { clientSentAt: Date.now() });
@@ -838,6 +906,12 @@ new p5(function(p) {
       mpMatchDurationMs = Number(payload.durationMs) || 5 * 60 * 1000;
       mpFrenzy = false;
       mpZones = [];
+      mpLastFrame = -1;
+      mpLastStateAt = performance.now();
+      mpConnectionSlow = false;
+      mpZoneDrawCache = [];
+      mpInputQueue = [];
+      mpInputFlushScheduled = false;
       mpPingStatus = 'connecting';
       mpLatency = 0;
       mpPingSamples = [];
@@ -862,6 +936,9 @@ new p5(function(p) {
       if (!multiplayerRunning) return;
       multiplayerRunning = false;
       gameRunning = false;
+      mpConnectionSlow = false;
+      mpInputQueue = [];
+      mpInputFlushScheduled = false;
       stopMultiplayerPing();
       const winnerIds = result.winnerIds || [];
       const winnerNames = (result.players || [])
@@ -1016,14 +1093,32 @@ new p5(function(p) {
       setMobileControlsVisible(false);
       refreshDailyUI();
     });
-    // Pause a solo run when the tab is hidden, so the player does not come
-    // back to a dead lizard after switching tabs or apps.
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'hidden') return;
-      if (!gameRunning || multiplayerRunning || paused) return;
-      paused = true;
+    // Clear held keys when the window loses focus so sprint/burst never stick.
+    window.addEventListener('blur', () => {
       keys = {};
-      if (pauseScreen) pauseScreen.classList.remove('hidden');
+      resetTouchControls();
+      if (multiplayerRunning && !mpSpectator && !mpLocalDead && tuatara?.sprinting) {
+        queueMultiplayerInput('sprint', { active: false });
+      }
+    });
+    // Pause a solo run when the tab is hidden, so the player does not come
+    // back to a dead lizard after switching tabs or apps. In multiplayer,
+    // release held controls and stop sprinting on the server.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        if (multiplayerRunning && !mpSpectator && !mpLocalDead) {
+          keys = {};
+          resetTouchControls();
+          if (tuatara?.sprinting) queueMultiplayerInput('sprint', { active: false });
+        }
+        if (!gameRunning || multiplayerRunning || paused) return;
+        paused = true;
+        keys = {};
+        if (pauseScreen) pauseScreen.classList.remove('hidden');
+      } else if (multiplayerRunning && window.multiplayer?.socket?.connected) {
+        // Refresh ping as soon as the player returns to the tab.
+        window.multiplayer.socket.emit('ping', { clientSentAt: Date.now() });
+      }
     });
 
     // Toggle pause with Escape or P (single-player only)
@@ -1067,6 +1162,42 @@ new p5(function(p) {
   };
 
   // ── Touch controls ───────────────────────────────────────────────
+  // One input path for every multiplayer action: adds a sequence number so the
+  // server can drop stale packets, and puts quick actions from the same frame
+  // into one packet (input_batch) to save WebSocket frames.
+  function queueMultiplayerInput(type, extra = {}) {
+    if (!multiplayerRunning || mpSpectator || mpLocalDead || !tuatara) return;
+    const socket = window.multiplayer?.socket;
+    if (!socket || socket.connected === false) return;
+    const payload = {
+      type,
+      ...extra,
+      seq: ++tuatara.inputSeq,
+      ts: Math.round(performance.now()),
+    };
+    mpInputQueue.push(payload);
+    if (!mpInputFlushScheduled) {
+      mpInputFlushScheduled = true;
+      Promise.resolve().then(flushMultiplayerInputs);
+    }
+  }
+
+  function flushMultiplayerInputs() {
+    mpInputFlushScheduled = false;
+    if (!mpInputQueue.length) return;
+    const socket = window.multiplayer?.socket;
+    const queue = mpInputQueue;
+    mpInputQueue = [];
+    if (!socket || socket.connected === false) return;
+    if (queue.length === 1) {
+      socket.emit('input', queue[0]);
+      return;
+    }
+    for (let i = 0; i < queue.length; i += 8) {
+      socket.emit('input_batch', queue.slice(i, i + 8));
+    }
+  }
+
   function mpLaneStepTouch(dir) {
     if (!tuatara) return;
     const currentLane = Number.isFinite(tuatara.visualLane)
@@ -1078,15 +1209,11 @@ new p5(function(p) {
     tuatara.lane = targetLane;
     tuatara.targetY = laneY(targetLane);
     tuatara.y = p.lerp(tuatara.y, tuatara.targetY, 0.75);
-    const payload = { type: 'lane', lane: targetLane, seq: ++tuatara.inputSeq, ts: performance.now() };
-    if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload);
-    window.multiplayer?.socket?.emit('input', payload);
+    queueMultiplayerInput('lane', { lane: targetLane });
   }
 
   function emitMultiplayerAction(type, extra = {}) {
-    const payload = { type, ...extra };
-    if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload);
-    window.multiplayer?.socket?.emit('input', payload);
+    queueMultiplayerInput(type, extra);
   }
 
   function pressTouchControl(action) {
@@ -1245,7 +1372,7 @@ new p5(function(p) {
   }
 
   function startGame(isMultiplayer = false, opts = {}) {
-    console.log('[GAME] startGame', { equipped: window.LR.equipped, multiplayer: isMultiplayer, daily: !!opts.daily });
+    if (window.CONFIG?.DEBUG) console.log('[GAME] startGame', { equipped: window.LR.equipped, multiplayer: isMultiplayer, daily: !!opts.daily });
     dailyMode = !isMultiplayer && !!opts.daily;
     dailyRng = dailyMode ? seededRandom('lizardrun-daily-' + getUtcDateKey()) : Math.random;
     requestMobileLandscape();
@@ -1281,6 +1408,7 @@ new p5(function(p) {
       sprinting: false,
       pushCooldown: 0,
       predictedLane: 1,
+      ackWaitSince: 0,
       visualLane: 1,
       serverLane: 1,
       inputSeq: 0,
@@ -1296,6 +1424,12 @@ new p5(function(p) {
     mpFrenzy      = false;
     mpFrenzyBannerUntil = 0;
     mpClockAt     = 0;
+    mpClockAtServer = 0;
+    mpLastFrame = -1;
+    mpLastStateAt = performance.now();
+    mpConnectionSlow = false;
+    mpInputQueue = [];
+    mpInputFlushScheduled = false;
     mpTimeLeftMs  = isMultiplayer ? mpMatchDurationMs : 0;
     mpFrenzyLeftMs = 0;
     comboCount    = 0;
@@ -1417,7 +1551,10 @@ new p5(function(p) {
       const state = mpPlayerStateHistory[id] || null;
       const serverLane = Math.max(0, Math.min(LANE_COUNT - 1, Number(pl.lane ?? state?.serverLane ?? 1)));
       const baseLane = Number(state?.lane ?? serverLane);
-      const age = Math.max(0, Math.min(1, (performance.now() - (state?.receivedAt || performance.now())) / 110));
+      // Blend over a little more than one server tick, so opponents move
+      // smoothly even when the server sends fewer or more states per second.
+      const stateWindowMs = Math.max(70, Math.min(260, (1000 / (Number(mpServerTickRate) || 12.5)) * 1.25));
+      const age = Math.max(0, Math.min(1, (performance.now() - (state?.receivedAt || performance.now())) / stateWindowMs));
       const blend = 1 - Math.pow(1 - age, 2);
       const lane = Math.max(0, Math.min(LANE_COUNT - 1, state ? baseLane + (serverLane - baseLane) * blend : serverLane));
       const baseY = laneY(lane);
@@ -1541,6 +1678,9 @@ new p5(function(p) {
       // In multiplayer the server is authoritative for deaths and many gameplay outcomes.
       // Keep the visual path lightweight so the client stays responsive.
       update();
+      if (mpLastStateAt > 0 && performance.now() - mpLastStateAt > 2200) {
+        mpConnectionSlow = true;
+      }
       drawBackground();
       drawGroundLanes();
       drawZones(getMultiplayerZonesForDraw());
@@ -1768,7 +1908,7 @@ new p5(function(p) {
       }
       const trailItem = window.LR.equipped.trail;
       const trailData = STORE_ITEMS.trails.find(t => t.id === trailItem);
-      if (trailData?.col && framesSurvived % 3 === 0 && !tuatara.inBurrow) {
+      if (!REDUCED_MOTION && trailData?.col && framesSurvived % 3 === 0 && !tuatara.inBurrow) {
         particles.push({
           x: tuatara.x + p.random(0, 10 * sc),
           y: tuatara.y + tuatara.h / 2 + p.random(-4 * sc, 4 * sc),
@@ -1961,24 +2101,26 @@ new p5(function(p) {
 
   // Server thermal zones use 800x400 base coordinates. Convert them to the
   // current canvas and drift them a little between snapshots for smooth motion.
+  // One reusable array is updated in place, so drawing allocates nothing.
   function getMultiplayerZonesForDraw() {
-    if (!mpZones.length) return [];
-    const dtMs = Math.min(160, Math.max(0, performance.now() - mpZoneSyncAt));
+    if (mpZoneDrawCache.length !== mpZones.length) mpZoneDrawCache.length = mpZones.length;
+    const now = performance.now();
+    const dtMs = Math.min(240, Math.max(0, now - mpZoneSyncAt));
     // Same base speed as the server's zones for the current tick rate.
     const pxPerMs = MP_TRACK_SCROLL_PX_PER_TICK * (Number(mpServerTickRate) || 12.5) / 1000;
     const drift = dtMs * pxPerMs;
-    return mpZones.map((z) => {
+    for (let i = 0; i < mpZones.length; i++) {
+      const z = mpZones[i];
       const laneA = Math.max(0, Math.min(LANE_COUNT - 1, Math.floor((Number(z.yTop) || 0) / 100)));
       const laneB = Math.max(laneA, Math.min(LANE_COUNT - 1, Math.floor(((Number(z.yBot) || 100) - 1) / 100)));
-      return {
-        type: z.type,
-        x: (Number(z.x) - drift) * scaleX,
-        w: Number(z.w) * scaleX,
-        yTop: LANE_TOP + laneA * LANE_H,
-        yBot: LANE_TOP + (laneB + 1) * LANE_H,
-        heatRate: z.heatRate
-      };
-    });
+      const out = mpZoneDrawCache[i] || (mpZoneDrawCache[i] = {});
+      out.type = z.type;
+      out.x = (Number(z.x) - drift) * scaleX;
+      out.w = Number(z.w) * scaleX;
+      out.yTop = LANE_TOP + laneA * LANE_H;
+      out.yBot = LANE_TOP + (laneB + 1) * LANE_H;
+    }
+    return mpZoneDrawCache;
   }
 
   function drawZones(zoneList = zones) {
@@ -2396,9 +2538,14 @@ new p5(function(p) {
     p.fill(238, 228, 170);
     p.textSize(Math.max(13, Math.round(19 * sy)));
     p.textStyle(p.BOLD);
-    const shownScore = mpSpectator
-      ? Math.max(0, ...Object.values(mpPlayers || {}).map((pl) => Math.floor(Number(pl?.score) || 0)))
-      : score;
+    let shownScore = score;
+    if (mpSpectator) {
+      shownScore = 0;
+      for (const id in mpPlayers) {
+        const value = Math.floor(Number(mpPlayers[id]?.score) || 0);
+        if (value > shownScore) shownScore = value;
+      }
+    }
     p.text(shownScore + 'm', cx, Math.round(32 * sy));
     p.textStyle(p.NORMAL);
     // Match clock, then the Frenzy overtime clock. Both count down smoothly
@@ -2406,16 +2553,20 @@ new p5(function(p) {
     let clockLabel = 'Match ' + (mpMatchId ? mpMatchId.slice(0, 6) : 'live');
     let clockColor = p.color(150, 190, 150);
     if (mpClockAt > 0) {
-      const clockNow = performance.now();
+      // Prefer the synced server clock (from state.serverNow) so a slow local
+      // frame or a throttled timer does not make the match clock drift.
+      const elapsedClockMs = mpClockAtServer
+        ? Math.max(0, serverNowEstimate() - mpClockAtServer)
+        : Math.max(0, performance.now() - mpClockAt);
       if (!mpFrenzy) {
-        const remaining = Math.max(0, mpTimeLeftMs - (clockNow - mpClockAt));
+        const remaining = Math.max(0, mpTimeLeftMs - elapsedClockMs);
         const totalSec = Math.ceil(remaining / 1000);
         const mm = Math.floor(totalSec / 60);
         const ss = String(totalSec % 60).padStart(2, '0');
         clockLabel = 'TIME ' + mm + ':' + ss;
         clockColor = remaining <= 30000 ? p.color(255, 190, 90) : p.color(150, 190, 150);
       } else {
-        const remaining = Math.max(0, mpFrenzyLeftMs - (clockNow - mpClockAt));
+        const remaining = Math.max(0, mpFrenzyLeftMs - elapsedClockMs);
         const totalSec = Math.ceil(remaining / 1000);
         const mm = Math.floor(totalSec / 60);
         const ss = String(totalSec % 60).padStart(2, '0');
@@ -2426,6 +2577,11 @@ new p5(function(p) {
     p.fill(mpPredatorAlert ? p.color(255, 120, 110) : clockColor);
     p.textSize(Math.max(8, Math.round(9 * sy)));
     p.text(mpPredatorAlert ? 'Predator incoming! Dodge now.' : clockLabel, cx, Math.round(49 * sy));
+    if (mpConnectionSlow) {
+      p.fill(255, 185, 95);
+      p.textSize(Math.max(8, Math.round(9 * sy)));
+      p.text('Connection slow — waiting for server...', cx, Math.round(64 * sy));
+    }
 
     // Ping and player count on the right.
     const pillW = Math.round(112 * scaleX);
@@ -2452,7 +2608,8 @@ new p5(function(p) {
 
     // Frenzy overtime visuals: warm tint, pulsing red frame and a big banner.
     if (mpFrenzy) {
-      const pulse = 0.5 + 0.5 * Math.sin(p.frameCount * 0.22);
+      // Reduced-motion players get a steady frame instead of a pulsing one.
+      const pulse = REDUCED_MOTION ? 0.35 : 0.5 + 0.5 * Math.sin(p.frameCount * 0.22);
       p.noStroke();
       p.fill(255, 60, 30, 10 + pulse * 16);
       p.rect(0, LANE_TOP, W, H - LANE_TOP);
@@ -2651,7 +2808,7 @@ new p5(function(p) {
     // A run must pay out and show its result screen only once.
     if (runResultShown) return;
     runResultShown = true;
-    console.log('[GAME] triggerDeath', { title, reason, score, earnedThisRun, multiplayerMode });
+    if (window.CONFIG?.DEBUG) console.log('[GAME] triggerDeath', { title, reason, score, earnedThisRun, multiplayerMode });
     gameRunning = false;
     setMobileControlsVisible(false);
     window.LRAudio?.play(String(title || '').includes('Victory') ? 'best' : 'death');
@@ -2889,9 +3046,7 @@ new p5(function(p) {
         tuatara.lane = targetLane;
         tuatara.targetY = laneY(targetLane);
         tuatara.y = p.lerp(tuatara.y, tuatara.targetY, 0.75);
-        const payload = { type: 'lane', lane: targetLane, seq: ++tuatara.inputSeq, ts: performance.now() };
-        console.log('[GAME] emit input', payload);
-        window.multiplayer.socket.emit('input', payload);
+        queueMultiplayerInput('lane', { lane: targetLane });
       }
       if (k === 40) {
         const targetLane = Math.min(LANE_COUNT - 1, currentLane + 1);
@@ -2900,17 +3055,15 @@ new p5(function(p) {
         tuatara.lane = targetLane;
         tuatara.targetY = laneY(targetLane);
         tuatara.y = p.lerp(tuatara.y, tuatara.targetY, 0.75);
-        const payload = { type: 'lane', lane: targetLane, seq: ++tuatara.inputSeq, ts: performance.now() };
-        console.log('[GAME] emit input', payload);
-        window.multiplayer.socket.emit('input', payload);
+        queueMultiplayerInput('lane', { lane: targetLane });
       }
-      if (k === 39) { const payload = { type: 'burst' }; if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload); window.multiplayer.socket.emit('input', payload); }
-      if (k === 32) { const payload = { type: 'burrow' }; if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload); window.multiplayer.socket.emit('input', payload); }
-      if (k === 16) { const payload = { type: 'sprint', active: true }; if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload); window.multiplayer.socket.emit('input', payload); }
-      if (k === 80) { const payload = { type: 'push' }; if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload); window.multiplayer.socket.emit('input', payload); }
-      if (k === 65) { const payload = { type: 'attack' }; if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload); window.multiplayer.socket.emit('input', payload); }
-      if (k === 70) { const payload = { type: 'flick_predator' }; if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload); window.multiplayer.socket.emit('input', payload); }
-      if (k === 74) { const payload = { type: 'jump' }; if (window.CONFIG?.DEBUG) console.debug('[GAME] emit input', payload); window.multiplayer.socket.emit('input', payload); }
+      if (k === 39) queueMultiplayerInput('burst');
+      if (k === 32) queueMultiplayerInput('burrow');
+      if (k === 16) queueMultiplayerInput('sprint', { active: true });
+      if (k === 80) queueMultiplayerInput('push');
+      if (k === 65) queueMultiplayerInput('attack');
+      if (k === 70) queueMultiplayerInput('flick_predator');
+      if (k === 74) queueMultiplayerInput('jump');
       if ([32,38,40,39,65,70,74].includes(k)) return false;
       return;
     }
@@ -2936,7 +3089,7 @@ new p5(function(p) {
     if (k===16) {
       keys['Shift'] = false;
       if (multiplayerRunning && !mpSpectator && !mpLocalDead && window.multiplayer?.socket) {
-        window.multiplayer.socket.emit('input', { type: 'sprint', active: false });
+        queueMultiplayerInput('sprint', { active: false });
       }
     }
     if (p.key)  keys[p.key]       = false;

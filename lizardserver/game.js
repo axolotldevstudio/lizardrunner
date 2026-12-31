@@ -3,6 +3,7 @@ const { submitMatchResults } = require('./stats');
 const { applyRankedMatchResult } = require('./elo');
 const {
   TICK_MS,
+  STATE_BROADCAST_EVERY_TICKS,
   LANE_COUNT,
   TEMP_MIN,
   TEMP_MAX,
@@ -64,7 +65,16 @@ class Match {
     this.id = `match_${Math.random().toString(36).slice(2, 10)}`;
     this.state = 'waiting';
     this.tickRate = 1000 / TICK_MS;
-    this.broadcastFrequency = Math.max(2, Math.round(120 / TICK_MS));
+    // Send state every tick by default so client motion is smoother and input
+    // feedback arrives sooner. STATE_BROADCAST_EVERY_TICKS can lower the rate.
+    this.broadcastFrequency = Math.max(1, Number(STATE_BROADCAST_EVERY_TICKS) || 1);
+    this.nextTickAt = 0;
+    this.stopped = false;
+    this.tickCount = 0;
+    this.tickWorkMsAvg = 0;
+    this.lastSlowWarnAt = 0;
+    this._laneClearance = null;
+    this._clearanceFrame = -1;
     this.mapSeed = Math.floor(Math.random() * 1e9);
     this.onFinished = onFinished;
     this.finished = false;
@@ -88,10 +98,14 @@ class Match {
     this.nextZoneId = 1;
     this.zoneSpawnCooldown = 0;
 
+    // O(1) lookup for hot paths (input routing, combat, predator attacks).
+    this.playersById = new Map();
     this.players.forEach((player) => {
       player.match = this;
       player.matchMode = this.mode;
       player.resetForMatch();
+      if (player.firebaseUid) this.playersById.set(player.firebaseUid, player);
+      if (player.id) this.playersById.set(player.id, player);
     });
   }
 
@@ -125,11 +139,37 @@ class Match {
         player.socket.emit('match_start', this.getStartPayload(player.id));
       }
     });
-    this.interval = setInterval(() => this.tick(), TICK_MS);
+    this.nextTickAt = Date.now() + TICK_MS;
+    this.scheduleNextTick();
   }
 
-  broadcast(event, payload) {
-    this.io.to(this.id).emit(event, payload);
+  // Drift-corrected fixed-step timer: each tick is scheduled for the next slot
+  // on a steady clock, so timers never slowly drift and late timers do not
+  // stack up a burst of catch-up ticks after a pause.
+  scheduleNextTick() {
+    if (this.finished || this.stopped) return;
+    const now = Date.now();
+    const delay = Math.max(0, this.nextTickAt - now);
+    this.interval = setTimeout(() => {
+      this.interval = null;
+      if (this.finished || this.stopped) return;
+      this.nextTickAt += TICK_MS;
+      const lateBy = Date.now() - this.nextTickAt;
+      if (lateBy > TICK_MS * 5) this.nextTickAt = Date.now() + TICK_MS;
+      this.tick();
+      if (!this.finished && !this.stopped) this.scheduleNextTick();
+    }, delay);
+  }
+
+  broadcast(event, payload, options = {}) {
+    const room = this.io.to(this.id);
+    // Volatile sends drop a state snapshot when a client's socket is busy
+    // instead of queueing old snapshots that add latency later.
+    if (options.volatile && room && room.volatile && typeof room.volatile.emit === 'function') {
+      room.volatile.emit(event, payload);
+      return;
+    }
+    room.emit(event, payload);
   }
 
   getPublicObstacles() {
@@ -191,6 +231,9 @@ class Match {
   buildState() {
     return {
       frame: this.frame,
+      serverNow: Date.now(),
+      tickMs: TICK_MS,
+      broadcastEvery: this.broadcastFrequency,
       ...this.getClockState(),
       players: this.players.reduce((acc, p) => {
         acc[p.id] = {
@@ -206,7 +249,8 @@ class Match {
           energy: Number(p.energy.toFixed(1)),
           sprinting: !!p.sprinting,
           pushCooldown: p.pushCooldown || 0,
-          username: p.displayName || `Player_${String(p.id).slice(0,6)}`
+          lastInputSeq: Number.isInteger(p.lastInputSeq) ? p.lastInputSeq : -1,
+          username: p.displayName || p.fallbackUsername || `Player_${String(p.id).slice(0,6)}`
         };
         return acc;
       }, {}),
@@ -224,7 +268,8 @@ class Match {
   }
 
   handleInput(firebaseUid, input) {
-    const player = this.players.find((p) => p.firebaseUid === firebaseUid || p.id === firebaseUid);
+    const player = (this.playersById && this.playersById.get(firebaseUid))
+      || this.players.find((p) => p.firebaseUid === firebaseUid || p.id === firebaseUid);
     if (!player || player.state !== 'alive') return;
     // Keep input logging behind a debug flag to avoid expensive console churn in hot paths.
     if (process.env.DEBUG === 'true' || process.env.NODE_ENV === 'development') {
@@ -430,7 +475,9 @@ class Match {
   }
 
   tick() {
+    const tickStartedAt = process.hrtime.bigint();
     this.frame += 1;
+    this.tickCount += 1;
     const alivePlayers = this.players.filter((player) => player.alive);
     const now = Date.now();
     if (!this.frenzy && now - this.startedAt >= MATCH_MAX_DURATION_MS) {
@@ -439,6 +486,7 @@ class Match {
     }
     if (this.frenzy && now - this.frenzyStartedAt >= FRENZY_MAX_DURATION_MS) {
       this.endMatch(alivePlayers.map((player) => player.id), 'frenzyTimeout');
+      this.recordTickWork(tickStartedAt);
       return;
     }
 
@@ -473,6 +521,40 @@ class Match {
       this.broadcastState();
     }
     this.checkGameEnd();
+    this.recordTickWork(tickStartedAt);
+  }
+
+  // Track how long tick work takes. A slow-tick warning (at most once every
+  // 5 seconds) helps spot an overloaded self-hosted server early.
+  recordTickWork(startedAt) {
+    const workMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+    this.tickWorkMsAvg = this.tickWorkMsAvg
+      ? this.tickWorkMsAvg * 0.9 + workMs * 0.1
+      : workMs;
+    const now = Date.now();
+    if (workMs > TICK_MS * 1.5 && now - this.lastSlowWarnAt > 5000) {
+      this.lastSlowWarnAt = now;
+      console.warn(`[GAME] Slow tick in match ${this.id}: ${workMs.toFixed(1)}ms (budget ${TICK_MS}ms)`);
+    }
+  }
+
+  // Ticks until the next hazard reaches the lizard in each lane, cached for
+  // the whole tick so every bot can reuse one scan of the hazard list.
+  getLaneClearance(lane) {
+    if (this._clearanceFrame !== this.frame || !this._laneClearance) {
+      this._clearanceFrame = this.frame;
+      const best = [Infinity, Infinity, Infinity, Infinity];
+      for (const o of this.obstacles || []) {
+        if (!o) continue;
+        const remaining = (o.travelTicks || OBSTACLE_TRAVEL_TICKS) - (this.frame - o.spawnTick);
+        if (remaining < 0) continue;
+        if (o.lane >= 0 && o.lane < best.length && remaining < best[o.lane]) {
+          best[o.lane] = remaining;
+        }
+      }
+      this._laneClearance = best;
+    }
+    return this._laneClearance[lane] ?? Infinity;
   }
 
   // Let bots feed inputs into the normal input pipeline every tick.
@@ -523,7 +605,15 @@ class Match {
   }
 
   broadcastState() {
-    this.broadcast('state', this.buildState());
+    const state = this.buildState();
+    // Hazards and thermal zones move predictably and clients interpolate them,
+    // so send those lists every other tick. Player positions, score and the
+    // clock still go out every tick, cutting state size without adding lag.
+    if (this.frame > 0 && this.frame % 2 === 0) {
+      delete state.zones;
+      delete state.obstacles;
+    }
+    this.broadcast('state', state, { volatile: true });
   }
 
   checkGameEnd() {
@@ -538,7 +628,9 @@ class Match {
     // limit, last player alive, disconnect timer). Finish it only once.
     if (this.finished) return;
     this.finished = true;
+    this.stopped = true;
     if (this.interval) {
+      clearTimeout(this.interval);
       clearInterval(this.interval);
       this.interval = null;
     }
@@ -634,6 +726,10 @@ class Match {
       player.socket?.leave?.(this.id);
       player.resetForMatch();
     });
+    // Release per-match lookup structures immediately; the finished Match may
+    // stay referenced for a short time by callbacks and sockets.
+    if (this.playersById) this.playersById.clear();
+    this._laneClearance = null;
 
     // Let the server remove this match from its active list so finished
     // matches do not stay in memory forever.
@@ -645,7 +741,9 @@ class Match {
   }
 
   stop() {
+    this.stopped = true;
     if (this.interval) {
+      clearTimeout(this.interval);
       clearInterval(this.interval);
       this.interval = null;
     }

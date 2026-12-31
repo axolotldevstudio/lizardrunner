@@ -53,16 +53,16 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
     const trackedGuests = players.filter(
       (p) => p && p.isGuest && !p.isBot && p.firebaseUid && isGuestProfileId(p.profileId)
     );
-    for (const guest of trackedGuests) {
+    await Promise.all(trackedGuests.map((guest) => {
       const snap = frozen.get(guest.id) || { placement: 0, kills: 0, score: 0 };
       const guestName = sanitizeUsername(guest.displayName) || 'Player';
-      await recordGuestMatch(rtdb, guest.profileId, guestName, {
+      return recordGuestMatch(rtdb, guest.profileId, guestName, {
         placement: snap.placement,
         won: winnerIds.includes(guest.id),
         kills: snap.kills,
         score: snap.score,
       });
-    }
+    }));
 
     // Only real accounts create multiplayer stats entries: nobody could read
     // throwaway socket-id stats, and churning ids would grow the database.
@@ -71,7 +71,9 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
       return;
     }
 
-    for (const player of trackedPlayers) {
+    // Write every player's record and stats transaction in parallel: the match
+    // result screen does not wait for one database round trip per player.
+    await Promise.all(trackedPlayers.map(async (player) => {
       const snap = frozen.get(player.id) || { placement: 0, kills: 0, score: 0 };
       const placement = snap.placement;
       const isWinner = winnerIds.includes(player.id);
@@ -95,7 +97,7 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
       });
 
       await updatePlayerStats(player.firebaseUid, placement, isWinner, kills, username, snap.score);
-    }
+    }));
 
     await rtdb.ref(`multiplayer/matches/${matchId}`).set({
       timestamp,

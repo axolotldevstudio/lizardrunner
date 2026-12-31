@@ -1,0 +1,34 @@
+# systemd unit for self-hosting the Lizard Runner server on Ubuntu.
+# Install:
+#   sudo cp deploy/lizard-runner.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now lizard-runner
+#   journalctl -u lizard-runner -f
+#
+# Change User/Group/WorkingDirectory/ExecStart paths if the repo or Node live
+# somewhere else (for example when using nvm: /home/ubuntu/.nvm/versions/node/v20/bin/node).
+[Unit]
+Description=Lizard Runner multiplayer server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/lizardrunner/lizardserver
+EnvironmentFile=/home/ubuntu/lizardrunner/lizardserver/.env
+ExecStart=/usr/bin/node --max-old-space-size=256 server.js
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=8
+MemoryHigh=320M
+MemoryMax=384M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target

@@ -185,34 +185,37 @@
           ...buildSocketOptions(authPayload),
           reconnection: false // we handle reconnection/failover ourselves
         });
-
-        const onConnect = () => {
+        let settled = false;
+        let timeoutId = null;
+        const cleanup = () => {
+          if (timeoutId) clearTimeout(timeoutId);
+          timeoutId = null;
+          socket.off('connect', onConnect);
           socket.off('connect_error', onError);
+        };
+        const onConnect = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
           resolve({ socket, region, url: connectUrl });
         };
-
         const onError = (err) => {
-          socket.off('connect', onConnect);
+          if (settled) return;
+          settled = true;
+          cleanup();
           try { socket.disconnect(); } catch(e) {}
           reject(err || new Error('connect_error'));
         };
-
         socket.once('connect', onConnect);
         socket.once('connect_error', onError);
-
-        // Safety: timeout
-        const t = setTimeout(() => {
-          socket.off('connect', onConnect);
-          socket.off('connect_error', onError);
+        // Safety timeout, cleared on success or error so no timer/listener leaks.
+        timeoutId = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
           try { socket.disconnect(); } catch(e) {}
           reject(new Error('connect_timeout'));
         }, CONNECT_TIMEOUT_MS);
-
-        // Clear timeout on settle
-        Promise.resolve().then(() => {
-          socket.once('connect', () => clearTimeout(t));
-          socket.once('connect_error', () => clearTimeout(t));
-        });
       } catch (err) {
         reject(err);
       }

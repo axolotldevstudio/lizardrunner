@@ -1,6 +1,12 @@
 const { LOBBY_COUNTDOWN_MS, MIN_PLAYERS_TO_START, MAX_LOBBY_PLAYERS, RANKED_MATCHMAKING_MAX_DIFFS, RANKED_MAX_WAIT_SECONDS, BOT_FILL_DELAY_MS } = require('./constants');
 const { Bot } = require('./bot');
 
+function lobbyLog(...args) {
+  if (process.env.VERBOSE_LOGS === 'true' || process.env.DEBUG === 'true' || process.env.NODE_ENV === 'development') {
+    console.log(...args);
+  }
+}
+
 function makeLobbyId() {
   return 'lobby_' + Math.random().toString(36).slice(2, 10);
 }
@@ -61,7 +67,7 @@ class Lobby {
       const bot = Bot.create();
       this.players.push(bot);
       bot.lobby = this;
-      console.log(`[LOBBY] bot ${bot.displayName} (${bot.skill}) added to lobby ${this.id} (${this.players.length}/${MAX_LOBBY_PLAYERS})`);
+      lobbyLog(`[LOBBY] bot ${bot.displayName} (${bot.skill}) added to lobby ${this.id} (${this.players.length}/${MAX_LOBBY_PLAYERS})`);
     }
     this.broadcastUpdate();
     this.evaluateStart();
@@ -73,7 +79,7 @@ class Lobby {
     this.players.push(player);
     player.lobby = this;
     this.broadcastUpdate();
-    console.log(`[LOBBY] player ${player.id} joined lobby ${this.id} (${this.players.length}/${this.maxPlayers})`);
+    lobbyLog(`[LOBBY] player ${player.id} joined lobby ${this.id} (${this.players.length}/${this.maxPlayers})`);
     if (this.mode === 'ranked') {
       // Ranked lobbies only start when the Elo spread allows it (and widen
       // the allowed spread the longer the players wait).
@@ -195,7 +201,7 @@ class Lobby {
     // When reaching the minimum players required, start a short countdown (3s)
     // to give clients time to receive the lobby update and prepare.
     if (this.players.length >= MIN_PLAYERS_TO_START) {
-      console.log(`[LOBBY] reached MIN_PLAYERS_TO_START (${MIN_PLAYERS_TO_START}) - starting short countdown for lobby ${this.id}`);
+      lobbyLog(`[LOBBY] reached MIN_PLAYERS_TO_START (${MIN_PLAYERS_TO_START}) - starting short countdown for lobby ${this.id}`);
       return this.startCountdown();
     }
   }
@@ -210,11 +216,27 @@ class Lobby {
     this.countdown = countdownMs;
     this.countdownStart = Date.now();
     this.broadcastUpdate();
-    console.log(`[LOBBY] short countdown (${countdownMs}ms) started for lobby ${this.id}`);
+    lobbyLog(`[LOBBY] short countdown (${countdownMs}ms) started for lobby ${this.id}`);
     this.countdownTimer = setTimeout(() => {
-      console.log(`[LOBBY] countdown expired for lobby ${this.id}, starting match`);
+      lobbyLog(`[LOBBY] countdown expired for lobby ${this.id}, starting match`);
       this.startMatch();
     }, countdownMs);
+    if (this.countdownTimer.unref) this.countdownTimer.unref();
+  }
+
+  // Clear every timer and detach waiting players. Used on server shutdown and
+  // by the lobby janitor so no timer keeps running after a lobby is gone.
+  stop() {
+    this.cancelBotFill();
+    this.stopRankedTimer();
+    if (this.countdownTimer) {
+      clearTimeout(this.countdownTimer);
+      this.countdownTimer = null;
+    }
+    this.status = 'closed';
+    this.players.forEach((player) => {
+      if (player && player.lobby === this) player.lobby = null;
+    });
   }
 
   cancelCountdown() {
@@ -246,7 +268,7 @@ class Lobby {
     }
     this.status = 'started';
     this.broadcastUpdate();
-    console.log(`[LOBBY] startMatch invoked for lobby ${this.id} with ${this.players.length} players`);
+    lobbyLog(`[LOBBY] startMatch invoked for lobby ${this.id} with ${this.players.length} players`);
     const players = [...this.players];
     this.players.forEach((p) => {
       p.lobby = null;

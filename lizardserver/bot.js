@@ -82,7 +82,12 @@ class Bot extends Player {
   }
 
   // Ticks until the next hazard reaches the lizard in this lane (Infinity if none).
+  // A live Match caches this for all lanes once per tick, so 4 bots do not
+  // rescan the hazard list dozens of times each tick.
   laneClearance(match, lane) {
+    if (match && typeof match.getLaneClearance === 'function') {
+      return match.getLaneClearance(lane);
+    }
     let min = Infinity;
     for (const o of match.obstacles || []) {
       if (!o || o.lane !== lane) continue;

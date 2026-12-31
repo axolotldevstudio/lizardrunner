@@ -1,4 +1,7 @@
 const TICK_MS = Number(process.env.SERVER_TICK_MS) || 80; // 12.5 ticks per second for lighter traffic
+// How many ticks pass between state broadcasts. 1 = send every tick for the
+// smoothest play. Raise it to 2+ only when bandwidth matters more than smoothness.
+const STATE_BROADCAST_EVERY_TICKS = Math.max(1, Number(process.env.STATE_BROADCAST_EVERY_TICKS) || 1);
 // Default to 2 players per match (make PvP quick to test locally)
 const MAX_PLAYERS_PER_MATCH = Number(process.env.MAX_PLAYERS_PER_MATCH) || 2;
 const MAX_LOBBY_PLAYERS = MAX_PLAYERS_PER_MATCH;
@@ -121,6 +124,7 @@ const TRACK_SCROLL_PX_PER_TICK = (OBSTACLE_SPAWN_X - TRACK_PLAYER_X) / OBSTACLE_
 
 module.exports = {
   TICK_MS,
+  STATE_BROADCAST_EVERY_TICKS,
   MAX_PLAYERS_PER_MATCH,
   MAX_LOBBY_PLAYERS,
   MIN_PLAYERS_TO_START,

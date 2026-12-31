@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
-  <link rel="stylesheet" href="style.css?v=19"/>
+  <link rel="stylesheet" href="style.css?v=20"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -161,7 +161,7 @@
         <h2>Multiplayer</h2>
         <span class="mp-header-spacer" aria-hidden="true"></span>
       </div>
-      <p id="mp-status">Not connected</p>
+      <p id="mp-status" role="status" aria-live="polite">Not connected</p>
       <div id="mp-extra">
         <div id="mp-mode-picker" role="group" aria-label="Game mode">
           <button id="mp-ranked-btn" type="button">Ranked</button>
@@ -192,13 +192,13 @@
       </div>
       <div id="mp-social-row" class="mp-row">
         <button id="mp-create-room-btn" type="button">Create friend room</button>
-        <input id="mp-room-code-input" type="text" maxlength="4" placeholder="Room code" autocomplete="off" spellcheck="false"/>
+        <input id="mp-room-code-input" type="text" maxlength="4" placeholder="Room code" autocomplete="off" spellcheck="false" aria-label="Room code" autocapitalize="characters" inputmode="text"/>
         <button id="mp-join-room-btn" type="button">Join room</button>
       </div>
       <div id="mp-friends-panel" class="mp-panel">
         <div class="mp-panel-title">Friends <span class="mp-hint">(saved on this device)</span><button id="mp-my-profile-btn" type="button" class="mp-mini-btn">My profile</button></div>
         <div class="mp-row">
-          <input id="mp-friend-input" type="text" maxlength="20" placeholder="Search player name" autocomplete="off" spellcheck="false"/>
+          <input id="mp-friend-input" type="text" maxlength="20" placeholder="Search player name" autocomplete="off" spellcheck="false" aria-label="Search player name"/>
           <button id="mp-friend-search-btn" type="button">Search</button>
           <button id="mp-friend-add-btn" type="button">Add</button>
         </div>
@@ -324,7 +324,7 @@
       <p id="profile-tags" class="mp-hint"></p>
       <p id="profile-history" class="mp-hint hidden"></p>
       <div id="profile-stats"></div>
-      <p id="profile-msg" class="mp-hint hidden"></p>
+      <p id="profile-msg" class="mp-hint hidden" role="status" aria-live="polite"></p>
       <div class="mp-row" id="profile-actions">
         <button id="profile-friend-btn" type="button" class="hidden">Add friend</button>
       </div>
@@ -383,20 +383,20 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-<script src="serverConfig.js?v=19"></script>
-<script src="config.js?v=19"></script>
-<script src="serverManager.js?v=19"></script>
-<script src="socketOptions.js?v=19"></script>
-<script src="multiplayerRender.js?v=19"></script>
-<script src="store.js?v=19"></script>
-<script type="module" src="firebase.js?v=19"></script>
-<script src="leaderboard.js?v=19"></script>
-<script src="multiplayer.js?v=19"></script>
-<script src="audio.js?v=19"></script>
-<script src="monitor.js?v=19"></script>
-<script src="authMessages.js?v=19"></script>
-<script src="rewards.js?v=19"></script>
-<script src="game.js?v=19"></script>
+<script src="serverConfig.js?v=20"></script>
+<script src="config.js?v=20"></script>
+<script src="serverManager.js?v=20"></script>
+<script src="socketOptions.js?v=20"></script>
+<script src="multiplayerRender.js?v=20"></script>
+<script src="store.js?v=20"></script>
+<script type="module" src="firebase.js?v=20"></script>
+<script src="leaderboard.js?v=20"></script>
+<script src="multiplayer.js?v=20"></script>
+<script src="audio.js?v=20"></script>
+<script src="monitor.js?v=20"></script>
+<script src="authMessages.js?v=20"></script>
+<script src="rewards.js?v=20"></script>
+<script src="game.js?v=20"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">

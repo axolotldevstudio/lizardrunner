@@ -32,6 +32,8 @@ class Player {
     this.socket = socket;
     this.socketId = socket?.id || null;
     this.id = firebaseUid ? firebaseUid : `guest_${socket?.id || Math.random().toString(36).slice(2, 8)}`;
+    // Precomputed fallback so every state broadcast does not build a new string.
+    this.fallbackUsername = `Player_${String(this.id).slice(0,6)}`;
     this.displayName = displayName || null;
     this.isGuest = false;
     // Public profile id: the Firebase uid for accounts, or a browser-saved
@@ -87,7 +89,9 @@ class Player {
     this.pendingAttack = false;
     this.deathReason = null;
     this.predatorQueue = [];
-    this.replay = [];
+    // Reuse the same array so a match reset allocates nothing when replay is off.
+    if (Array.isArray(this.replay)) this.replay.length = 0;
+    else this.replay = [];
     // NOTE: powerups (e.g. the "scalemail" shield) live in Firebase user data
     // client-side but are not yet wired up server-side, so this always
     // starts at 0. Obstacle/attack collisions will treat any player without
@@ -112,7 +116,8 @@ class Player {
       energy: Number(this.energy.toFixed(1)),
       sprinting: !!this.sprinting,
       pushCooldown: this.pushCooldown || 0,
-      username: this.displayName || `Player_${String(this.id).slice(0,6)}`,
+      lastInputSeq: Number.isInteger(this.lastInputSeq) ? this.lastInputSeq : -1,
+      username: this.displayName || this.fallbackUsername,
       profileId: this.isBot ? null : (this.profileId || null)
     };
   }
@@ -122,13 +127,11 @@ class Player {
   }
 
   recordInput(input) {
-    this.replay.push({
-      ts: Date.now(),
-      ...input
-    });
-    if (this.replay.length > 2000) {
-      this.replay.shift();
-    }
+    // Input history is only for debugging: keeping up to 2000 objects per
+    // player for every live match wasted memory and garbage-collection time.
+    if (process.env.REPLAY_LOG !== 'true') return;
+    this.replay.push({ ts: Date.now(), ...input });
+    if (this.replay.length > 500) this.replay.shift();
   }
 
   inputRateExceeded() {
@@ -144,7 +147,8 @@ class Player {
 
   applyInput(input) {
     if (!this.alive || this.state !== 'alive') return;
-    if (!input || typeof input.type !== 'string') return;
+    if (!input || typeof input.type !== 'string' || input.type.length > 24) return;
+    if (input.seq !== undefined && (!Number.isInteger(input.seq) || input.seq < 0 || input.seq > 1e9)) return;
     if (this.inputRateExceeded()) return;
     if (Number.isInteger(input.seq) && input.seq <= this.lastInputSeq) return;
     if (Number.isInteger(input.seq)) this.lastInputSeq = input.seq;
