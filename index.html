@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
-  <link rel="stylesheet" href="style.css?v=20"/>
+  <link rel="stylesheet" href="style.css?v=21"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -55,8 +55,10 @@
     <div id="start-content">
 
       <div class="start-topbar">
-        <div class="scales-display">🦎 <span id="start-scales">0</span> scales</div>
-        <div class="record-display" id="start-record" title="Your best solo run">🏆 <span id="start-record-text">Best —</span></div>
+        <div class="start-stats">
+          <div class="scales-display" title="Scales">🦎 <span id="start-scales">0</span> scales</div>
+          <div class="record-display" id="start-record" title="Your best solo run">🏆 <span id="start-record-text">Best —</span></div>
+        </div>
         <details class="account-panel" id="account-panel-start">
           <summary class="account-toggle" title="Log in to save scores and play ranked"><span aria-hidden="true">👤</span> <span class="account-label" data-logged-out="Log in">Log in</span></summary>
           <div class="auth-panel account-dropdown">
@@ -90,9 +92,13 @@
         </details>
       </div>
 
-      <div id="logo-lizard" aria-hidden="true">🦎</div>
-      <h1>Lizard Runner</h1>
-      <p class="subtitle">Stay warm. Stay alive.</p>
+      <div class="start-hero">
+        <div id="logo-lizard" aria-hidden="true">🦎</div>
+        <div class="start-hero-text">
+          <h1>Lizard Runner</h1>
+          <p class="subtitle">Stay warm. Stay alive.</p>
+        </div>
+      </div>
 
       <button id="start-profile-btn" type="button" class="start-profile-card" title="View your profile">
         <span class="start-profile-avatar" aria-hidden="true">🦎</span>
@@ -103,42 +109,50 @@
         <span class="start-profile-arrow" aria-hidden="true">›</span>
       </button>
 
-      <div class="start-instructions desktop-only">
-        <span><kbd>↑</kbd><kbd>↓</kbd> Switch lane</span>
-        <span><kbd>→</kbd> Burst</span>
-        <span><kbd>Space</kbd> Burrow</span>
-      </div>
-      <div class="start-instructions touch-only">
-        <span>▲ ▼ switch lane</span>
-        <span>Burst for speed</span>
-        <span>Burrow to hide</span>
-      </div>
-
-      <p class="start-meta">Keep your temperature in the <strong class="green-zone">green zone</strong>.</p>
-
       <div id="start-buttons">
         <button id="start-btn" type="button">Play</button>
         <div class="start-button-row">
           <button id="multiplayer-btn" type="button">Multiplayer</button>
-          <button id="store-btn" type="button">Store</button>
-        </div>
-        <div class="start-button-row">
-          <button id="leaderboard-btn" type="button">Leaderboard</button>
           <button id="daily-btn" type="button">Daily Challenge</button>
         </div>
+        <div class="start-button-row start-button-row-quiet">
+          <button id="store-btn" type="button">Store</button>
+          <button id="leaderboard-btn" type="button">Leaderboard</button>
+        </div>
       </div>
 
-      <label class="option-toggle start-option" title="Hide the control hints and tips during a run">
-        <input type="checkbox" class="hide-hints-toggle" id="hide-hints-start"/>
-        <span>Hide control hints</span>
-      </label>
+      <details class="start-more">
+        <summary>How to play &amp; today</summary>
+        <div class="start-more-body">
+          <div class="start-instructions desktop-only">
+            <span><kbd>↑</kbd><kbd>↓</kbd> Switch lane</span>
+            <span><kbd>→</kbd> Burst</span>
+            <span><kbd>Space</kbd> Burrow</span>
+          </div>
+          <div class="start-instructions touch-only">
+            <span>▲ ▼ switch lane</span>
+            <span>Burst for speed</span>
+            <span>Burrow to hide</span>
+          </div>
 
-      <div id="daily-panel">
-        <div id="daily-info" class="extras-line"></div>
-        <div id="mission-info" class="extras-line"></div>
-        <div id="daily-board-info" class="extras-line"></div>
-      </div>
+          <p class="start-meta">Keep your temperature in the <strong class="green-zone">green zone</strong>.</p>
 
+          <div id="daily-panel">
+            <div id="daily-info" class="extras-line"></div>
+            <div id="mission-info" class="extras-line"></div>
+            <div id="daily-board-info" class="extras-line"></div>
+          </div>
+
+          <label class="option-toggle start-option" title="Hide the control hints and tips during a run">
+            <input type="checkbox" class="hide-hints-toggle" id="hide-hints-start"/>
+            <span>Hide control hints</span>
+          </label>
+        </div>
+      </details>
+
+    </div>
+
+    <div class="start-footer">
       <p class="start-seo-line">Free browser game — play solo or online. No download needed.</p>
       <footer id="site-footer">
         <nav aria-label="Site links">
@@ -149,7 +163,6 @@
           <a href="/contact.html">Contact</a>
         </nav>
       </footer>
-
     </div>
   </div>
 
@@ -190,26 +203,31 @@
         </div>
         <p id="mp-room-hint" class="mp-hint"></p>
       </div>
-      <div id="mp-social-row" class="mp-row">
+      <div id="mp-social-row" class="mp-row mp-room-row">
         <button id="mp-create-room-btn" type="button">Create friend room</button>
         <input id="mp-room-code-input" type="text" maxlength="4" placeholder="Room code" autocomplete="off" spellcheck="false" aria-label="Room code" autocapitalize="characters" inputmode="text"/>
         <button id="mp-join-room-btn" type="button">Join room</button>
       </div>
-      <div id="mp-friends-panel" class="mp-panel">
-        <div class="mp-panel-title">Friends <span class="mp-hint">(saved on this device)</span><button id="mp-my-profile-btn" type="button" class="mp-mini-btn">My profile</button></div>
-        <div class="mp-row">
-          <input id="mp-friend-input" type="text" maxlength="20" placeholder="Search player name" autocomplete="off" spellcheck="false" aria-label="Search player name"/>
-          <button id="mp-friend-search-btn" type="button">Search</button>
-          <button id="mp-friend-add-btn" type="button">Add</button>
+      <details id="mp-friends-panel" class="mp-collapsible">
+        <summary class="mp-panel-title">Friends <span class="mp-hint">saved on this device</span></summary>
+        <div class="mp-collapsible-body">
+          <div class="mp-row">
+            <input id="mp-friend-input" type="text" maxlength="20" placeholder="Search player name" autocomplete="off" spellcheck="false" aria-label="Search player name"/>
+            <button id="mp-friend-search-btn" type="button">Search</button>
+            <button id="mp-friend-add-btn" type="button">Add</button>
+          </div>
+          <ul id="mp-search-results" class="hidden"></ul>
+          <ul id="mp-friends-list"></ul>
+          <div class="mp-row mp-friends-foot">
+            <button id="mp-my-profile-btn" type="button" class="mp-mini-btn">My profile</button>
+          </div>
         </div>
-        <ul id="mp-search-results" class="hidden"></ul>
-        <ul id="mp-friends-list"></ul>
-      </div>
-      <div id="mp-history-panel" class="mp-panel">
-        <div class="mp-panel-title">Recent matches</div>
+      </details>
+      <details id="mp-history-panel" class="mp-collapsible">
+        <summary class="mp-panel-title">Recent matches</summary>
         <ul id="mp-history-list"></ul>
-      </div>
-      <details id="mp-log">
+      </details>
+      <details id="mp-log" class="mp-collapsible">
         <summary>Match details</summary>
         <div id="mp-log-list"></div>
       </details>
