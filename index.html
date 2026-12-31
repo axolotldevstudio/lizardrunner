@@ -401,20 +401,21 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+<script src="publicNames.js?v=21"></script>
 <script src="serverConfig.js?v=20"></script>
 <script src="config.js?v=20"></script>
 <script src="serverManager.js?v=20"></script>
 <script src="socketOptions.js?v=20"></script>
 <script src="multiplayerRender.js?v=20"></script>
 <script src="store.js?v=20"></script>
-<script type="module" src="firebase.js?v=20"></script>
-<script src="leaderboard.js?v=20"></script>
-<script src="multiplayer.js?v=20"></script>
+<script type="module" src="firebase.js?v=21"></script>
+<script src="leaderboard.js?v=21"></script>
+<script src="multiplayer.js?v=21"></script>
 <script src="audio.js?v=20"></script>
 <script src="monitor.js?v=20"></script>
 <script src="authMessages.js?v=20"></script>
 <script src="rewards.js?v=20"></script>
-<script src="game.js?v=20"></script>
+<script src="game.js?v=21"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">
@@ -485,6 +486,10 @@ async function handleRegister(ctx) {
   const username = document.getElementById(p + 'reg-username').value.trim();
   const email = document.getElementById(p + 'reg-email').value.trim();
   const password = document.getElementById(p + 'reg-password').value;
+  if (/[@＠]/.test(username)) {
+    showAuthError(err, 'Use a username, not an email address.');
+    return;
+  }
   if (username.length < 2) {
     showAuthError(err, 'Pick a username with at least 2 characters.');
     return;

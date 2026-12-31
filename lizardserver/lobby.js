@@ -1,5 +1,6 @@
 const { LOBBY_COUNTDOWN_MS, MIN_PLAYERS_TO_START, MAX_LOBBY_PLAYERS, RANKED_MATCHMAKING_MAX_DIFFS, RANKED_MAX_WAIT_SECONDS, BOT_FILL_DELAY_MS } = require('./constants');
 const { Bot } = require('./bot');
+const { sanitizeUsername } = require('./names');
 
 function lobbyLog(...args) {
   if (process.env.VERBOSE_LOGS === 'true' || process.env.DEBUG === 'true' || process.env.NODE_ENV === 'development') {
@@ -289,7 +290,7 @@ class Lobby {
       status: this.status,
       players: this.players.map((player) => ({
         id: player.id,
-        username: player.displayName || (player.isBot ? 'Bot' : 'Player'),
+        username: sanitizeUsername(player.displayName) || (player.isBot ? 'Bot' : 'Player'),
         isBot: Boolean(player.isBot)
       })),
       count: this.players.length,

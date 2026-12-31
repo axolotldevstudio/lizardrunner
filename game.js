@@ -13,6 +13,18 @@ const MP_OBSTACLE_EXIT_PROGRESS = 1.2;
 const MP_TRACK_SCROLL_TICKS = 60;
 const MP_TRACK_SCROLL_PX_PER_TICK = (MP_OBSTACLE_SPAWN_X - MP_TRACK_PLAYER_X) / MP_TRACK_SCROLL_TICKS;
 
+// Player names shown in the game must be usernames, never email addresses.
+function publicPlayerName(value, fallback = 'Player') {
+  const rules = window.LRPublicNames;
+  if (rules && typeof rules.displayName === 'function') return rules.displayName(value, fallback);
+  const safeFallback = typeof fallback === 'string' && fallback.trim() && !/[@＠]/.test(fallback)
+    ? fallback.trim().replace(/[^A-Za-z0-9_. -]/g, '').replace(/\s+/g, ' ').slice(0, 20).trim() || 'Player'
+    : 'Player';
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || /[@＠]/.test(text)) return safeFallback;
+  return text.replace(/[^A-Za-z0-9_. -]/g, '').replace(/\s+/g, ' ').slice(0, 20).trim() || safeFallback;
+}
+
 const TEMP_MIN     = 8;
 const TEMP_MAX     = 32;
 const TEMP_SAFE_LO = 13;
@@ -104,12 +116,15 @@ async function submitDailyScore(scoreValue) {
     const idToken = await window.fbGetIdToken();
     if (idToken) {
       body.idToken = idToken;
-      name = window.currentUser.username || 'Player';
+      name = publicPlayerName(window.currentUser.username, 'Player');
     }
   }
   if (!body.idToken) {
     body.guestId = getDailyGuestId();
-    try { name = localStorage.getItem('lizardrun_guest_name') || name; } catch (e) {}
+    try {
+      const stored = localStorage.getItem('lizardrun_guest_name');
+      if (stored) name = publicPlayerName(stored, 'Guest');
+    } catch (e) {}
   }
   body.name = name;
   try {
@@ -149,7 +164,7 @@ async function refreshDailyBoardLine(force = false) {
     el.textContent = '';
     return;
   }
-  el.textContent = 'Daily online top: ' + board.rows.map((r, i) => `${i + 1}. ${r.name} ${r.score}m`).join(' · ');
+  el.textContent = 'Daily online top: ' + board.rows.map((r, i) => `${i + 1}. ${publicPlayerName(r.name, 'Player')} ${r.score}m`).join(' · ');
 }
 
 function readStored(key, fallback) {
@@ -658,7 +673,7 @@ new p5(function(p) {
         receivedAt: now,
         frame: snapshotTime,
         alive: pl.alive !== false,
-        username: pl.username || id
+        username: publicPlayerName(pl.username, id)
       };
       if (prev) {
         next.y = prev.y;
@@ -943,7 +958,7 @@ new p5(function(p) {
       const winnerIds = result.winnerIds || [];
       const winnerNames = (result.players || [])
         .filter((pl) => winnerIds.includes(pl.id))
-        .map((pl) => pl.username || 'Player');
+        .map((pl) => publicPlayerName(pl.username, 'Player'));
       const youWon = !mpSpectator && winnerIds.includes(mpMyId);
       let title;
       let reason;
@@ -1585,7 +1600,7 @@ new p5(function(p) {
       p.text(Number.isFinite(oppTemp) ? oppTemp.toFixed(0) + '°C' : '', 0, -30 * sc);
       p.fill(255, alpha);
       p.textSize(Math.max(10, 12 * sc));
-      const display = pl.username || 'Opponent';
+      const display = publicPlayerName(pl.username, 'Opponent');
       p.text(alive ? display : display + ' 💀', 0, -17 * sc);
       p.pop();
       drawMpChatBubble(String(id), x, y - 42 * sc);
@@ -2838,7 +2853,7 @@ new p5(function(p) {
         .sort((x, y) => (Number(y.score) || 0) - (Number(x.score) || 0))[0];
       const winnerNames = (mpResult.players || [])
         .filter((pl) => (mpResult.winnerIds || []).includes(pl.id))
-        .map((pl) => pl.username || 'Player');
+        .map((pl) => publicPlayerName(pl.username, 'Player'));
 
       document.getElementById('go-title').textContent  = title;
       document.getElementById('go-reason').textContent = reason;
@@ -2847,7 +2862,7 @@ new p5(function(p) {
       document.getElementById('go-earned').textContent = me ? `${(me.kills) || 0} kills` : `${(mpResult.players || []).length} players`;
       document.getElementById('go-best').textContent   = watching
         ? (winnerNames.length ? winnerNames.join(' & ') + ' won' : '—')
-        : (opponent ? `${opponent.username || 'Opponent'}: ${Math.floor(opponent.score || 0)}m` : '—');
+        : (opponent ? `${publicPlayerName(opponent.username, 'Opponent')}: ${Math.floor(opponent.score || 0)}m` : '—');
       document.getElementById('go-icon').textContent   = title.includes('Victory') ? '🏆' : (watching ? '👀' : '💀');
       gameOverKind = 'multiplayer';
       if (restartBtnEl) restartBtnEl.textContent = 'New Match';
@@ -2863,7 +2878,7 @@ new p5(function(p) {
         const profileRivals = (mpResult.players || []).filter((pl) => pl && pl.profileId && pl.id !== mpMyId);
         profileRivals.slice(0, 4).forEach((pl) => {
           const btn = document.createElement('button');
-          const rivalName = pl.username || 'Player';
+          const rivalName = publicPlayerName(pl.username, 'Player');
           btn.type = 'button';
           btn.className = 'mp-mini-btn go-rival-btn';
           btn.textContent = `👤 ${rivalName}`;

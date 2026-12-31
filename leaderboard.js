@@ -22,6 +22,17 @@ function escapeHtml(value) {
   }[ch]));
 }
 
+// Never render an email address as a player name, even from old rows.
+function publicLeaderboardName(value) {
+  if (window.LRPublicNames && typeof window.LRPublicNames.displayName === 'function') {
+    return window.LRPublicNames.displayName(value, 'Player');
+  }
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text && !/[@＠]/.test(text)
+    ? text.replace(/[^A-Za-z0-9_. -]/g, '').replace(/\s+/g, ' ').slice(0, 20).trim() || 'Player'
+    : 'Player';
+}
+
 const TIER_CLASSES = {
   bronze: 'bronze',
   silver: 'silver',
@@ -87,7 +98,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const you = isMe ? ' <span class="lb-you">You</span>' : '';
         li.innerHTML = `
           <span class="lb-rank">${medalFor(i)}</span>
-          <span class="lb-name${isMe ? ' lb-me' : ''}">${escapeHtml(r.username || 'Player')}${you}</span>
+          <span class="lb-name${isMe ? ' lb-me' : ''}">${escapeHtml(publicLeaderboardName(r.username))}${you}</span>
           <span class="lb-score">${escapeHtml(r.score)}m</span>
         `;
         listEl.appendChild(li);
@@ -127,7 +138,7 @@ document.addEventListener('DOMContentLoaded', () => {
         li.innerHTML = `
           <span class="lb-rank">${medalFor(i)}</span>
           <span class="lb-mp-main">
-            <span class="lb-name${isMe ? ' lb-me' : ''}">${escapeHtml(r.username || 'Player')}${you}</span>
+            <span class="lb-name${isMe ? ' lb-me' : ''}">${escapeHtml(publicLeaderboardName(r.username))}${you}</span>
             <span class="lb-mp-sub">${tier}<span>${wins}W ${losses}L</span><span>${winRate}% win rate</span></span>
           </span>
           <span class="lb-mp-right">

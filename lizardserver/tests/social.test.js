@@ -704,6 +704,12 @@ describe('social multiplayer', () => {
     await rtdb.ref('usernames/indexchamp').set('lb-indexed');
     await rtdb.ref('users/lb-indexed').set({ elo: 1200, rankedGames: 3, rankedWins: 3, rankedLosses: 0, lastRankedResultAt: 2 });
     await rtdb.ref('users/lb-named').set({ username: 'NamedAce', elo: 1050, rankedGames: 1, rankedWins: 1, rankedLosses: 0, lastRankedResultAt: 1 });
+    // Old records can hold an email where a username belongs. Use the valid
+    // name from another field, and never show the email.
+    await rtdb.ref('users/lb-email-name').set({ username: 'private@example.com', elo: 1150, rankedGames: 1, rankedWins: 1, rankedLosses: 0, lastRankedResultAt: 5 });
+    await rtdb.ref('leaderboard/lb-email-name').set({ username: 'private@example.com', displayName: 'EmailTester', score: 222, uid: 'lb-email-name' });
+    // An account whose only saved name is an email is left off the board.
+    await rtdb.ref('users/lb-email-only').set({ username: 'private2@example.com', elo: 1400, rankedGames: 1, rankedWins: 1, rankedLosses: 0, lastRankedResultAt: 6 });
     // A leftover account with no name anywhere must not fill a board row with a
     // generated Player_xxxxxx placeholder.
     await rtdb.ref('users/lb-ghost').set({ elo: 1300, rankedGames: 5, rankedWins: 5, rankedLosses: 0, lastRankedResultAt: 4 });
@@ -714,6 +720,9 @@ describe('social multiplayer', () => {
     expect(rows.find((r) => r.uid === 'lb-named')).toMatchObject({ username: 'NamedAce', elo: 1050 });
     expect(rows.find((r) => r.uid === 'lb-legacy')).toMatchObject({ username: 'Legacy.Star', elo: 1100 });
     expect(rows.find((r) => r.uid === 'lb-indexed')).toMatchObject({ username: 'indexchamp', elo: 1200 });
+    expect(rows.find((r) => r.uid === 'lb-email-name')).toMatchObject({ username: 'EmailTester', elo: 1150 });
+    expect(rows.some((r) => r.uid === 'lb-email-only')).toBe(false);
+    expect(JSON.stringify(rows)).not.toContain('@');
     expect(rows.some((r) => r.uid === 'lb-ghost')).toBe(false);
     expect(rows.every((r) => !('needsName' in r))).toBe(true);
     expect(rows.every((r, i, arr) => i === 0 || arr[i - 1].elo >= r.elo)).toBe(true);
@@ -778,6 +787,15 @@ describe('social multiplayer', () => {
     expect(board.rows[0]).toMatchObject({ name: 'Runner', score: 300 });
     expect(board.rows.some((r) => r.name === 'bSpeedyb' && r.score === 120)).toBe(true);
     expect(board.rows.every((r, i, arr) => i === 0 || arr[i - 1].score >= r.score)).toBe(true);
+
+    // A guest cannot put an email address on the daily board.
+    const emailGuest = await post({ score: 80, guestId: 'guest_email99', name: 'person@example.com' });
+    expect(emailGuest.status).toBe(200);
+    const emailBody = await emailGuest.json();
+    expect(emailBody.name).toBe('Guest');
+    const dailyBoard = await (await fetch(`${base}/daily/board?limit=5`)).json();
+    expect(JSON.stringify(dailyBoard)).not.toContain('@');
+    expect(dailyBoard.rows.some((r) => r.name === 'Guest' && r.score === 80)).toBe(true);
 
     // One client cannot flood the board: submissions are rate limited per IP.
     let lastStatus = 0;

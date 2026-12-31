@@ -19,7 +19,7 @@ const {
 const { fetchMultiplayerLeaderboard } = require('./stats');
 const { applyRankedMatchResult } = require('./elo');
 const { createProfileService, isGuestProfileId, makeGuestProfileId } = require('./profiles');
-const { resolvePublicUsername, fallbackUsername } = require('./names');
+const { resolvePublicUsername, fallbackUsername, sanitizeUsername } = require('./names');
 const os = require('os');
 const crypto = require('crypto');
 const SERVER_VERSION = require('./package.json').version;
@@ -37,21 +37,8 @@ function withTimeout(promise, ms, label = 'timeout') {
   return Promise.race([Promise.resolve(promise), timeout]).finally(() => clearTimeout(timer));
 }
 
-function normalizePublicUsername(value) {
-  if (!value || typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (trimmed.includes('@')) return null;
-  // Keep public names plain text: letters, numbers, spaces and _ - . only.
-  // This strips HTML and other markup so names cannot inject into pages.
-  const cleaned = trimmed
-    .replace(/[^A-Za-z0-9_. -]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 20)
-    .trim();
-  return cleaned || null;
-}
+// Same public-name rule as names.js: plain text, never an email.
+const normalizePublicUsername = sanitizeUsername;
 
 function createServerInstance(port = process.env.PORT || 3001) {
   const app = express();
@@ -814,7 +801,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
           updated: false,
           uid: verifiedUid,
           score: existingScore,
-          username: existing.username || usernameValue,
+          username: normalizePublicUsername(existing.username) || usernameValue,
         });
       }
 
@@ -911,12 +898,16 @@ function createServerInstance(port = process.env.PORT || 3001) {
           const decoded = await adminClient.auth().verifyIdToken(idToken);
           key = `u_${decoded.uid}`;
           // Accounts always appear under their saved username, not a typed name.
+          name = null;
           try {
             const userSnap = await rtdb.ref(`users/${decoded.uid}/username`).once('value');
-            name = normalizePublicUsername(userSnap.val()) || normalizePublicUsername(decoded.name) || 'Player';
-          } catch (e) {
-            name = normalizePublicUsername(decoded.name) || 'Player';
+            name = normalizePublicUsername(userSnap.val());
+          } catch (e) {}
+          if (!name) name = normalizePublicUsername(decoded.name);
+          if (!name) {
+            try { name = normalizePublicUsername(await resolvePublicUsername(decoded.uid)); } catch (e) {}
           }
+          name = name || 'Player';
         } catch (err) {
           return res.status(401).json({ error: 'Unauthorized score submission' });
         }

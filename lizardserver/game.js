@@ -1,4 +1,5 @@
 const Player = require('./player');
+const { sanitizeUsername } = require('./names');
 const { submitMatchResults } = require('./stats');
 const { applyRankedMatchResult } = require('./elo');
 const {
@@ -250,7 +251,7 @@ class Match {
           sprinting: !!p.sprinting,
           pushCooldown: p.pushCooldown || 0,
           lastInputSeq: Number.isInteger(p.lastInputSeq) ? p.lastInputSeq : -1,
-          username: p.displayName || p.fallbackUsername || `Player_${String(p.id).slice(0,6)}`
+          username: sanitizeUsername(p.displayName) || p.fallbackUsername || `Player_${String(p.id).slice(0,6)}`
         };
         return acc;
       }, {}),

@@ -57,36 +57,48 @@ function ownedSetToObject(set) {
   return obj;
 }
 
+// Shared client rules (publicNames.js). Local fallbacks keep this module safe
+// if it is ever loaded without the helper script.
+const PUBLIC_NAMES = window.LRPublicNames || {};
+const hasAtSign = PUBLIC_NAMES.containsEmail || ((value) => typeof value === 'string' && /[@＠]/.test(value));
+const cleanAccountUsername = PUBLIC_NAMES.cleanAccountUsername || ((value) => {
+  if (!value || typeof value !== 'string' || hasAtSign(value)) return null;
+  const cleaned = value.trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20);
+  return cleaned.length >= 2 ? cleaned : null;
+});
+const sanitizePublicUsername = PUBLIC_NAMES.sanitizePublicName || ((value) => {
+  if (!value || typeof value !== 'string' || hasAtSign(value)) return null;
+  const cleaned = value.trim().replace(/[^A-Za-z0-9_. -]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20).trim();
+  return cleaned || null;
+});
+
 function normalizePublicUsername(value) {
-  if (!value || typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (trimmed.includes('@')) return null;
-  return trimmed;
+  return sanitizePublicUsername(value);
 }
 
-// Public usernames allow letters, numbers, _ and - only (same rule as signup).
+// Account usernames allow letters, numbers, _ and - only (same rule as signup).
+// Emails are rejected, never stripped into a mangled username.
 function cleanUsername(value) {
-  if (!value || typeof value !== 'string') return null;
-  const cleaned = value.trim().replace(/[^A-Za-z0-9_\-]/g, '').slice(0, 20);
-  return cleaned.length >= 2 ? cleaned : null;
+  return cleanAccountUsername(value);
 }
 
 // Public name for the signed-in account. Read-only: older accounts can have
 // no users/{uid}/username, so fall back to their Auth display name or their
 // old single-player leaderboard entry. Never uses the email address.
 async function resolveAccountUsername(user, data) {
-  const stored = cleanUsername(data && data.username);
+  const stored = normalizePublicUsername(data && data.username);
   if (stored) return stored;
-  const display = cleanUsername(user && user.displayName);
+  const display = normalizePublicUsername(user && user.displayName);
   if (display) return display;
   try {
     const legacy = await get(ref(db, `leaderboard/${user.uid}`));
     const entry = legacy.val() || {};
-    const legacyName = cleanUsername(entry.username || entry.displayName);
+    // Check each field on its own so an email in one field cannot hide a
+    // valid legacy name in the other.
+    const legacyName = normalizePublicUsername(entry.username) || normalizePublicUsername(entry.displayName);
     if (legacyName) return legacyName;
   } catch (e) {}
-  const short = String((user && user.uid) || '').slice(0, 6);
+  const short = String((user && user.uid) || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 6);
   return short ? `Player_${short}` : 'Player';
 }
 
@@ -109,7 +121,7 @@ async function publishSinglePlayerLeaderboardEntry(score) {
         score: nextScore,
         uid,
         idToken,
-        username: window.currentUser.username,
+        username: normalizePublicUsername(window.currentUser.username) || 'Player',
       })
     });
 
@@ -210,7 +222,6 @@ onAuthStateChanged(auth, async (user) => {
 
     window.currentUser = {
       uid:       user.uid,
-      email:     user.email,
       username,
       joinedAt:  data.joinedAt,
       bestScore: data.bestScore || 0,
@@ -266,22 +277,27 @@ function updateAuthUI(loggedIn) {
     el.classList.toggle('hidden', !loggedIn));
   document.querySelectorAll('.auth-logged-out').forEach(el =>
     el.classList.toggle('hidden', loggedIn));
+  const publicName = loggedIn && window.currentUser
+    ? (normalizePublicUsername(window.currentUser.username) || 'Player')
+    : '';
   if (loggedIn && window.currentUser) {
     document.querySelectorAll('.auth-username').forEach(el =>
-      el.textContent = window.currentUser.username);
+      el.textContent = publicName);
   }
   // The login panel is collapsed into a small pill. Show the username there
   // when signed in, and the original prompt when signed out.
   document.querySelectorAll('.account-label').forEach(el => {
-    if (loggedIn && window.currentUser) el.textContent = window.currentUser.username;
+    if (loggedIn && window.currentUser) el.textContent = publicName;
     else if (el.dataset.loggedOut) el.textContent = el.dataset.loggedOut;
   });
 }
 
 // ── Register ──────────────────────────────────────────────────────
 window.fbRegister = async function(email, password, username) {
-  const clean = username.trim().replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 20);
-  console.log('[FB] fbRegister start', { email, username: clean });
+  const raw = String(username || '').trim();
+  if (hasAtSign(raw)) throw new Error('Use a username, not an email address.');
+  const clean = raw.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 20);
+  console.log('[FB] fbRegister start', { username: clean });
   if (clean.length < 2) throw new Error('Username must be at least 2 characters');
 
   const taken = await get(ref(db, `usernames/${clean.toLowerCase()}`));
@@ -340,9 +356,9 @@ window.fbRegister = async function(email, password, username) {
 
 // ── Login ─────────────────────────────────────────────────────────
 window.fbLogin = async function(email, password) {
-  console.log('[FB] fbLogin attempt', { email });
+  console.log('[FB] fbLogin attempt');
   const result = await signInWithEmailAndPassword(auth, email, password);
-  console.log('[FB] fbLogin success', { uid: result.user.uid, email: result.user.email });
+  console.log('[FB] fbLogin success', { uid: result.user.uid });
   window.fbTrack?.('login', { method: 'email' });
   return result;
 };
@@ -352,7 +368,7 @@ window.fbLogin = async function(email, password) {
 window.fbResetPassword = async function(email) {
   const clean = String(email || '').trim();
   if (!clean) throw new Error('Type your email first, then press Forgot password.');
-  console.log('[FB] fbResetPassword', { email: clean });
+  console.log('[FB] fbResetPassword request');
   await sendPasswordResetEmail(auth, clean);
   return true;
 };
@@ -390,7 +406,7 @@ window.fbSubmitScore = async function(score) {
         score,
         idToken,
         uid:      window.currentUser.uid,
-        username: window.currentUser.username,
+        username: normalizePublicUsername(window.currentUser.username) || 'Player',
       }),
     });
 
@@ -475,7 +491,7 @@ window.fbFetchTopScores = async function(limit = 10) {
     const snap = await get(q);
     if (!snap.exists()) return [];
     const entries = Object.entries(snap.val() || {}).map(([uid, e]) => ({
-      username: (e && (e.username || e.displayName)) || 'Player',
+      username: normalizePublicUsername(e && e.username) || normalizePublicUsername(e && e.displayName) || 'Player',
       score: Number(e && e.score) || 0,
       uid: (e && e.uid) || uid,
     }));
@@ -498,5 +514,10 @@ window.fbFetchMultiplayerLeaderboard = async function(limit = 10) {
   }
 
   const rows = await res.json();
-  return Array.isArray(rows) ? rows.slice(0, limit) : [];
+  return Array.isArray(rows)
+    ? rows.slice(0, limit).map((row) => ({
+      ...row,
+      username: normalizePublicUsername(row && row.username) || 'Player',
+    }))
+    : [];
 };

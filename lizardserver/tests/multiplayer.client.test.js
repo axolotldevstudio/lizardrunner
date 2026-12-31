@@ -52,7 +52,7 @@ function createSocket() {
   };
 }
 
-function loadMultiplayerScript(socket) {
+function loadMultiplayerScript(socket, options = {}) {
   const scriptPath = path.join(__dirname, '..', '..', 'multiplayer.js');
   const scriptSource = fs.readFileSync(scriptPath, 'utf8');
 
@@ -70,7 +70,8 @@ function loadMultiplayerScript(socket) {
     'multiplayer-btn': createElement('multiplayer-btn'),
     'start-screen': createElement('start-screen'),
     'gameover-screen': createElement('gameover-screen'),
-    'multiplayer-screen': createElement('multiplayer-screen')
+    'multiplayer-screen': createElement('multiplayer-screen'),
+    'start-profile-name': createElement('start-profile-name')
   };
 
   const document = {
@@ -111,6 +112,24 @@ function loadMultiplayerScript(socket) {
     io: () => ({})
   });
 
+  if (options.storage) {
+    const localStorage = {
+      getItem(key) {
+        return Object.prototype.hasOwnProperty.call(options.storage, key) ? options.storage[key] : null;
+      },
+      setItem(key, value) {
+        options.storage[key] = String(value);
+      },
+      removeItem(key) {
+        delete options.storage[key];
+      }
+    };
+    context.localStorage = localStorage;
+    window.localStorage = localStorage;
+  }
+
+  const publicNamesPath = path.join(__dirname, '..', '..', 'publicNames.js');
+  vm.runInContext(fs.readFileSync(publicNamesPath, 'utf8'), context, { filename: 'publicNames.js' });
   vm.runInContext(scriptSource, context, { filename: 'multiplayer.js' });
   return { window, document, elements };
 }
@@ -133,4 +152,16 @@ test('findMatch emits the server event once the socket is connected', async () =
   window.multiplayer.findMatch();
 
   assert.ok(socket.emitted.some((entry) => entry.event === 'find_match'));
+});
+
+test('saved guest email is replaced with a fresh Lizard name on the home card', () => {
+  const storage = { lizardrun_guest_name: 'alice@example.com' };
+  const { window, elements } = loadMultiplayerScript(createSocket(), { storage });
+
+  window.refreshStartProfile();
+
+  const shown = elements['start-profile-name'].textContent;
+  assert.match(shown, /^Lizard\d{4}$/);
+  assert.doesNotMatch(shown, /@/);
+  assert.match(storage.lizardrun_guest_name, /^Lizard\d{4}$/);
 });

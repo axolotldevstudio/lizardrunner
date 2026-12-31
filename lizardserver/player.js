@@ -21,6 +21,7 @@ const {
   PUSH_ENERGY_COST,
   JUMP_DODGE_TICKS
 } = require('./constants');
+const { sanitizeUsername, fallbackUsername: makeFallbackUsername } = require('./names');
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -33,8 +34,9 @@ class Player {
     this.socketId = socket?.id || null;
     this.id = firebaseUid ? firebaseUid : `guest_${socket?.id || Math.random().toString(36).slice(2, 8)}`;
     // Precomputed fallback so every state broadcast does not build a new string.
-    this.fallbackUsername = `Player_${String(this.id).slice(0,6)}`;
-    this.displayName = displayName || null;
+    this.fallbackUsername = makeFallbackUsername(this.id);
+    // Public names never show an email address.
+    this.displayName = sanitizeUsername(displayName);
     this.isGuest = false;
     // Public profile id: the Firebase uid for accounts, or a browser-saved
     // guest id. Bots keep it null so they never get a profile link.
@@ -117,7 +119,7 @@ class Player {
       sprinting: !!this.sprinting,
       pushCooldown: this.pushCooldown || 0,
       lastInputSeq: Number.isInteger(this.lastInputSeq) ? this.lastInputSeq : -1,
-      username: this.displayName || this.fallbackUsername,
+      username: sanitizeUsername(this.displayName) || this.fallbackUsername,
       profileId: this.isBot ? null : (this.profileId || null)
     };
   }

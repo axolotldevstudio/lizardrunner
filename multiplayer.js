@@ -72,15 +72,38 @@ let pendingProfileLookup = null;
 let activeProfileRequestId = null;
 let currentProfile = null;
 
+// Shared public-name rules (publicNames.js). Fallbacks keep this script safe
+// when it is loaded alone in tests.
+const PUBLIC_NAMES = window.LRPublicNames || {};
+function containsAtSign(value) {
+  return typeof PUBLIC_NAMES.containsEmail === 'function'
+    ? PUBLIC_NAMES.containsEmail(value)
+    : (typeof value === 'string' && /[@＠]/.test(value));
+}
+function publicName(value, fallback = 'Player') {
+  if (typeof PUBLIC_NAMES.displayName === 'function') return PUBLIC_NAMES.displayName(value, fallback);
+  const safeFallback = typeof fallback === 'string' && fallback.trim() && !containsAtSign(fallback)
+    ? fallback.trim().replace(/[^A-Za-z0-9_. -]/g, '').replace(/\s+/g, ' ').slice(0, 20).trim() || 'Player'
+    : 'Player';
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || containsAtSign(text)) return safeFallback;
+  return text.replace(/[^A-Za-z0-9_. -]/g, '').replace(/\s+/g, ' ').slice(0, 20).trim() || safeFallback;
+}
+
 // Guests (including players on Newgrounds) get a friendly temporary name so
 // matches do not show every guest as "Player".
 function getGuestName() {
   try {
-    let name = localStorage.getItem('lizardrun_guest_name');
-    if (!name) {
-      name = 'Lizard' + String(Math.floor(1000 + Math.random() * 9000));
-      localStorage.setItem('lizardrun_guest_name', name);
+    const saved = localStorage.getItem('lizardrun_guest_name');
+    const clean = sanitizeFriendName(saved);
+    if (clean && clean.length >= 2) {
+      if (saved !== clean) localStorage.setItem('lizardrun_guest_name', clean);
+      return clean;
     }
+    // Missing, too short, or email-like (for example an old saved value):
+    // replace it with a fresh guest name, never show an email address.
+    const name = 'Lizard' + String(Math.floor(1000 + Math.random() * 9000));
+    localStorage.setItem('lizardrun_guest_name', name);
     return name;
   } catch (e) {
     return '';
@@ -93,9 +116,10 @@ function refreshStartProfile() {
   if (!startProfileNameEl) return;
   const user = window.currentUser;
   if (user && user.username) {
-    startProfileNameEl.textContent = user.username;
+    const myName = publicName(user.username, 'Player');
+    startProfileNameEl.textContent = myName;
     if (startProfileSubEl) startProfileSubEl.textContent = 'Account · View profile';
-    if (startProfileBtn) startProfileBtn.title = `View ${user.username}'s profile`;
+    if (startProfileBtn) startProfileBtn.title = `View ${myName}'s profile`;
     return;
   }
   // Wait for Firebase to restore a saved login before showing a guest name.
@@ -193,7 +217,9 @@ function renderHistory() {
     const main = document.createElement('div');
     main.className = 'mp-history-main';
     const left = document.createElement('span');
-    const rivals = Array.isArray(entry.rivals) && entry.rivals.length ? entry.rivals.join(', ') : 'Bot';
+    const rivals = Array.isArray(entry.rivals) && entry.rivals.length
+      ? entry.rivals.map((n) => publicName(n, 'Player')).join(', ')
+      : 'Bot';
     const outcome = entry.won ? 'Win' : 'Loss';
     left.textContent = `${outcome} vs ${rivals} · ${Math.floor(Number(entry.score) || 0)}m`;
     main.appendChild(left);
@@ -203,14 +229,16 @@ function renderHistory() {
     row.className = 'mp-rival-row';
     let added = 0;
     rivalList.forEach((r) => {
-      if (!r || !r.name) return;
+      if (!r) return;
+      const rivalName = publicName(r.name, '');
+      if (!rivalName) return;
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'mp-mini-btn';
-      b.textContent = `👤 ${r.name}`;
+      b.textContent = `👤 ${rivalName}`;
       b.dataset.profileId = r.id || '';
-      b.dataset.profileName = r.name;
-      b.title = `View ${r.name}'s profile`;
+      b.dataset.profileName = rivalName;
+      b.title = `View ${rivalName}'s profile`;
       row.appendChild(b);
       added += 1;
     });
@@ -233,12 +261,12 @@ function recordMatchHistory(result) {
     const me = players.find((p) => p.id === myId);
     if (!me) return;
     const others = players.filter((p) => p && p.id !== myId);
-    const rivals = others.map((p) => String(p.username || 'Player').slice(0, 20));
+    const rivals = others.map((p) => publicName(p.username, 'Player'));
     // Only real people get a profile link; bots have no profileId.
     const rivalList = others
       .filter((p) => p.profileId && !String(p.id || '').startsWith('bot_'))
       .slice(0, 3)
-      .map((p) => ({ id: String(p.profileId), name: String(p.username || 'Player').slice(0, 20) }));
+      .map((p) => ({ id: String(p.profileId), name: publicName(p.username, 'Player') }));
     const entry = {
       at: Date.now(),
       mode: result.mode === 'ranked' ? 'ranked' : 'casual',
@@ -256,7 +284,12 @@ function recordMatchHistory(result) {
 
 // ── Friends list (saved on this device; presence comes from the server) ──
 function sanitizeFriendName(value) {
-  return String(value || '').trim().replace(/[^A-Za-z0-9_. -]/g, '').replace(/\s+/g, ' ').slice(0, 20).trim();
+  if (typeof PUBLIC_NAMES.sanitizePublicName === 'function') {
+    return PUBLIC_NAMES.sanitizePublicName(value) || '';
+  }
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || containsAtSign(text)) return '';
+  return text.replace(/[^A-Za-z0-9_. -]/g, '').replace(/\s+/g, ' ').slice(0, 20).trim();
 }
 
 function loadFriends() {
@@ -434,12 +467,14 @@ function renderSearchResults() {
   mpSearchResults.textContent = '';
   mpSearchResults.classList.remove('hidden');
   results.forEach((r) => {
-    if (!r || !r.id || !r.name) return;
+    if (!r || !r.id) return;
+    const resultName = publicName(r.name, '');
+    if (!resultName) return;
     const li = document.createElement('li');
     const left = document.createElement('span');
     left.className = 'mp-search-name';
     const name = document.createElement('strong');
-    name.textContent = r.name;
+    name.textContent = resultName;
     const tags = document.createElement('span');
     tags.className = 'mp-hint';
     tags.textContent = ` ${r.kind === 'account' ? 'Account' : 'Guest'} · ${r.online ? 'Online' : 'Offline'}`;
@@ -452,15 +487,15 @@ function renderSearchResults() {
     viewBtn.className = 'mp-mini-btn';
     viewBtn.textContent = 'Profile';
     viewBtn.dataset.viewProfile = r.id;
-    viewBtn.dataset.profileName = r.name;
+    viewBtn.dataset.profileName = resultName;
     actions.appendChild(viewBtn);
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
     addBtn.className = 'mp-mini-btn';
-    const already = isFriendName(r.name);
+    const already = isFriendName(resultName);
     addBtn.textContent = already ? '✓ Friend' : 'Add';
     addBtn.disabled = already;
-    addBtn.dataset.addFriend = r.name;
+    addBtn.dataset.addFriend = resultName;
     addBtn.dataset.addFriendId = r.id;
     actions.appendChild(addBtn);
     li.appendChild(left);
@@ -548,7 +583,8 @@ function getRivalRecord(profile) {
 function renderProfile(profile) {
   if (!profile) return;
   currentProfile = profile;
-  if (profileNameEl) profileNameEl.textContent = profile.name || 'Player';
+  const profileSafeName = publicName(profile.name, 'Player');
+  if (profileNameEl) profileNameEl.textContent = profileSafeName;
   const tags = [profile.kind === 'account' ? 'Account' : 'Guest'];
   if (profile.online) {
     tags.push('Online now');
@@ -618,10 +654,10 @@ function renderProfile(profile) {
       profileFriendBtn.disabled = true;
       profileFriendBtn.dataset.friendName = '';
     } else {
-      const added = isFriendName(profile.name);
+      const added = isFriendName(profileSafeName);
       profileFriendBtn.textContent = added ? 'Remove friend' : 'Add friend';
       profileFriendBtn.disabled = false;
-      profileFriendBtn.dataset.friendName = profile.name;
+      profileFriendBtn.dataset.friendName = profileSafeName;
     }
   }
 }
@@ -790,7 +826,8 @@ function renderRoomPanel() {
       if (p.id === myId) tags.push('you');
       if (p.isBot) tags.push('bot');
       if (p.id === lobby.hostId) tags.push('host');
-      name.textContent = `${p.username || 'Player'}${tags.length ? ' (' + tags.join(', ') + ')' : ''}`;
+      const playerName = publicName(p.username, p.isBot ? 'Bot' : 'Player');
+      name.textContent = `${playerName}${tags.length ? ' (' + tags.join(', ') + ')' : ''}`;
       li.appendChild(name);
       mpRoomPlayersEl.appendChild(li);
     });

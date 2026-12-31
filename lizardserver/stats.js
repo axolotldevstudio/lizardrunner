@@ -78,7 +78,7 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
       const placement = snap.placement;
       const isWinner = winnerIds.includes(player.id);
       const kills = snap.kills;
-      const username = await resolveUsername(player.firebaseUid) || fallbackUsername(player.firebaseUid);
+      const username = sanitizeUsername(await resolveUsername(player.firebaseUid)) || fallbackUsername(player.firebaseUid);
 
       const statsEntry = {
         matchId,
@@ -125,13 +125,15 @@ async function updatePlayerStats(uid, placement, won, kills, username = null, sc
   const rtdb = firebase.getRtdb();
   if (!rtdb) return;
   const scoreValue = Math.max(0, Math.floor(Number(score) || 0));
+  const cleanIncoming = sanitizeUsername(username);
+  const placeholder = fallbackUsername(uid);
 
   const statsRef = rtdb.ref(`multiplayer/stats/${uid}`);
 
   return statsRef.transaction((current) => {
     if (!current) {
       return {
-        username: username || `Player_${uid.slice(0, 6)}`,
+        username: cleanIncoming || placeholder,
         matches: 1,
         wins: won ? 1 : 0,
         losses: won ? 0 : 1,
@@ -145,7 +147,8 @@ async function updatePlayerStats(uid, placement, won, kills, username = null, sc
 
     const updated = {
       ...current,
-      username: current.username || username || `Player_${uid.slice(0, 6)}`,
+      // Replace an old email-shaped value instead of keeping it forever.
+      username: sanitizeUsername(current.username) || cleanIncoming || placeholder,
       matches: (current.matches || 0) + 1,
       wins: (current.wins || 0) + (won ? 1 : 0),
       losses: (current.losses || 0) + (won ? 0 : 1),

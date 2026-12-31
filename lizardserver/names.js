@@ -49,7 +49,7 @@ function clearNameCache() {
 function sanitizeUsername(value) {
   if (!value || typeof value !== 'string') return null;
   const trimmed = value.trim();
-  if (!trimmed || trimmed.includes('@')) return null;
+  if (!trimmed || /[@＠]/.test(trimmed)) return null;
   const cleaned = trimmed
     .replace(/[^A-Za-z0-9_. -]/g, '')
     .replace(/\s+/g, ' ')
@@ -60,7 +60,7 @@ function sanitizeUsername(value) {
 }
 
 function fallbackUsername(uid) {
-  const short = String(uid || '').slice(0, 6);
+  const short = String(uid || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 6);
   return short ? `Player_${short}` : 'Player';
 }
 
@@ -118,11 +118,12 @@ async function readAuthName(uid) {
 }
 
 async function resolvePublicUsername(uid, fallback = null) {
-  if (!uid || typeof uid !== 'string') return fallback;
+  const safeFallback = sanitizeUsername(fallback);
+  if (!uid || typeof uid !== 'string') return safeFallback;
   const cached = readCache(uid);
-  if (cached !== undefined) return cached || fallback;
+  if (cached !== undefined) return cached || safeFallback;
   const rtdb = firebase.getRtdb();
-  if (!rtdb) return fallback;
+  if (!rtdb) return safeFallback;
 
   const placeholder = fallbackUsername(uid).toLowerCase();
   const isReal = (name) => Boolean(name) && name.toLowerCase() !== placeholder;
@@ -147,7 +148,7 @@ async function resolvePublicUsername(uid, fallback = null) {
   // skipped just like the direct username.
   const resolved = [statsName, legacy, legacyDisplay, indexName, authName].find(isReal) || null;
   writeCache(uid, resolved);
-  return resolved || fallback;
+  return resolved || safeFallback;
 }
 
 module.exports = {

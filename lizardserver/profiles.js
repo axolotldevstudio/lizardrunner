@@ -8,28 +8,15 @@
 
 const crypto = require('crypto');
 const { getRankForElo } = require('./elo');
-const { resolvePublicUsername, fallbackUsername } = require('./names');
+const { resolvePublicUsername, fallbackUsername, sanitizeUsername } = require('./names');
 
 const GUEST_ID_RE = /^g_[a-z0-9]{8,24}$/;
 const PROFILE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const GUEST_KEY_RE = /^[a-f0-9]{32,64}$/;
 const SEARCH_RESULT_LIMIT = 10;
 const DIRECTORY_TTL_MS = 5000;
-const MAX_PROFILE_NAME = 20;
-
-// Plain public names only: letters, numbers, spaces and _ - . (max 20 chars).
-function sanitizeProfileName(value) {
-  if (!value || typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.includes('@')) return null;
-  const cleaned = trimmed
-    .replace(/[^A-Za-z0-9_. -]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, MAX_PROFILE_NAME)
-    .trim();
-  return cleaned || null;
-}
+// Plain public names only: same rule as the rest of the server.
+const sanitizeProfileName = sanitizeUsername;
 
 function isGuestProfileId(value) {
   return typeof value === 'string' && GUEST_ID_RE.test(value);
@@ -190,7 +177,9 @@ function createProfileService({ getRtdb, getOnlinePlayers }) {
         if (legacyBoard && typeof legacyBoard === 'object') {
           Object.keys(legacyBoard).forEach((uid) => {
             const entry = legacyBoard[uid] || {};
-            const name = sanitizeProfileName(entry.username || entry.displayName);
+            // Check fields separately so an email in one does not hide a valid
+            // legacy name in the other.
+            const name = sanitizeProfileName(entry.username) || sanitizeProfileName(entry.displayName);
             if (name && !fallbackNames[uid]) fallbackNames[uid] = name;
           });
         }
@@ -216,7 +205,9 @@ function createProfileService({ getRtdb, getOnlinePlayers }) {
           Object.keys(users).forEach((uid) => {
             if (!isValidProfileId(uid)) return;
             const user = users[uid] || {};
-            const name = sanitizeProfileName(user.username || user.displayName) || fallbackNames[uid];
+            const name = sanitizeProfileName(user.username)
+              || sanitizeProfileName(user.displayName)
+              || fallbackNames[uid];
             if (name) entries.push({ id: uid, name, kind: 'account', online: false });
           });
         }
