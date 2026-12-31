@@ -42,10 +42,13 @@ async function resolvePublicUsername(uid, fallback = null) {
   const rtdb = firebase.getRtdb();
   if (!rtdb) return fallback;
 
+  const placeholder = fallbackUsername(uid).toLowerCase();
   const direct = await readNameAt(rtdb, `users/${uid}/username`);
-  if (direct) return direct;
+  if (direct && direct.toLowerCase() !== placeholder) return direct;
+  // Old stats records stored the generated Player_xxxxxx placeholder, so skip
+  // it and keep looking for a real name.
   const statsName = await readNameAt(rtdb, `multiplayer/stats/${uid}/username`);
-  if (statsName) return statsName;
+  if (statsName && statsName.toLowerCase() !== placeholder) return statsName;
   const legacy = await readNameAt(rtdb, `leaderboard/${uid}/username`);
   if (legacy) return legacy;
   const legacyDisplay = await readNameAt(rtdb, `leaderboard/${uid}/displayName`);

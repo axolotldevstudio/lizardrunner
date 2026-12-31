@@ -698,6 +698,8 @@ describe('social multiplayer', () => {
     // single-player leaderboard entry.
     await rtdb.ref('users/lb-legacy').set({ elo: 1100, rankedGames: 2, rankedWins: 2, rankedLosses: 0, lastRankedResultAt: 3 });
     await rtdb.ref('leaderboard/lb-legacy').set({ username: 'Legacy.Star', score: 321, uid: 'lb-legacy' });
+    // Old match stats saved the generated placeholder as the username.
+    await rtdb.ref('multiplayer/stats/lb-legacy').set({ username: 'Player_lb-leg', matches: 2 });
     // Another account name lives only in the username index.
     await rtdb.ref('usernames/indexchamp').set('lb-indexed');
     await rtdb.ref('users/lb-indexed').set({ elo: 1200, rankedGames: 3, rankedWins: 3, rankedLosses: 0, lastRankedResultAt: 2 });

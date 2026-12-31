@@ -352,6 +352,8 @@ function createProfileService({ getRtdb, getOnlinePlayers }) {
     let name = sanitizeProfileName(user && user.username)
       || sanitizeProfileName(stats && stats.username)
       || sanitizeProfileName(onlineEntry && onlineEntry.name);
+    // Skip the generated placeholder old stats records saved as username.
+    if (name && name.toLowerCase() === fallbackUsername(id).toLowerCase()) name = null;
     if (!name) {
       name = sanitizeProfileName(await resolvePublicUsername(id)) || fallbackUsername(id);
     }
