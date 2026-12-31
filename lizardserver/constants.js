@@ -37,6 +37,8 @@ const MAX_LANE_DELTA = 1;
 const MAX_HIT_COOLDOWN = 300;
 const MAX_BURST_COOLDOWN = 80;
 const MAX_BURROW_COOLDOWN = 180;
+// Burrow cooling stops at the green zone floor players see on the HUD.
+const BURROW_CHILL_FLOOR = 13;
 const MAX_JUMP_COOLDOWN = 80;
 const MAX_ATTACK_COOLDOWN = 120;
 const MAX_PUSH_COOLDOWN = 240;
@@ -115,6 +117,7 @@ module.exports = {
   MAX_HIT_COOLDOWN,
   MAX_BURST_COOLDOWN,
   MAX_BURROW_COOLDOWN,
+  BURROW_CHILL_FLOOR,
   MAX_JUMP_COOLDOWN,
   MAX_ATTACK_COOLDOWN,
   MAX_PUSH_COOLDOWN,

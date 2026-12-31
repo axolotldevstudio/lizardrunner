@@ -8,6 +8,7 @@ const TEMP_MAX     = 32;
 const TEMP_SAFE_LO = 13;
 const TEMP_SAFE_HI = 19;
 const TEMP_START   = 15;
+const BURROW_CHILL_FLOOR = TEMP_SAFE_LO; // Burrowing stops cooling at the green zone floor
 const LANE_COUNT   = 4;
 const ENERGY_MAX   = 100;
 const ENERGY_START = 100;
@@ -1433,7 +1434,9 @@ new p5(function(p) {
     }
     if (tuatara.inBurrow) {
       tuatara.burrowTimer--;
-      temp -= 0.08;
+      // Burrowing cools the lizard, but stops at the green zone floor, so a
+      // full burrow cannot freeze it from a normal body temperature.
+      if (temp > BURROW_CHILL_FLOOR) temp = Math.max(BURROW_CHILL_FLOOR, temp - 0.08);
       if (tuatara.burrowTimer <= 0) tuatara.inBurrow = false;
     }
 

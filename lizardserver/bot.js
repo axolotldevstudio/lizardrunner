@@ -149,8 +149,8 @@ class Bot extends Player {
         }
       }
       // Boxed in: jump if the hazard is close, otherwise burrow while it passes.
-      // A full burrow cools by 0.08 * 90 = 7.2 degrees, so only burrow when the
-      // lizard has enough heat to stay above the freeze limit.
+      // A burrow cools only down to the safe zone floor, so it stays safe as
+      // long as the lizard has a little heat margin above the cold limit.
       if (this.jumpCooldown === 0 && curClear <= 16) {
         inputs.push({ type: 'jump' });
         return inputs;

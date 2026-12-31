@@ -43,7 +43,7 @@ const STORE_ITEMS = {
       tips: 'Best in long desert stretches. Lets you safely grab distant scale pickups that would normally be too risky.' },
     { id: 'marathon',   name: 'Marathon',    icon: '🏃', price: 180,  effect: 'marathon',
       desc: 'Burrow lasts 2× longer',
-      detail: 'Time underground is doubled. Use burrow as an extended escape tool or to cross wide predator patrol zones safely. No heat builds while you\'re burrowed.',
+      detail: 'Time underground is doubled. Use burrow as an extended escape tool or to cross wide predator patrol zones safely. Burrow cooling stops at the green zone; cold zones still cool you while you are buried.',
       tips: 'Burrow cooldown is unchanged. Still cancels on obstacles. Great for boss sections with heavy predator density.' },
     { id: 'sprinter',   name: 'Sprinter',    icon: '⚡', price: 220,  effect: 'sprinter',
       desc: 'Burst cooldown halved',

@@ -8,6 +8,7 @@ const {
   MAX_LANE_DELTA,
   MAX_BURST_COOLDOWN,
   MAX_BURROW_COOLDOWN,
+  BURROW_CHILL_FLOOR,
   MAX_JUMP_COOLDOWN,
   MAX_ATTACK_COOLDOWN,
   MAX_PUSH_COOLDOWN,
@@ -251,7 +252,11 @@ class Player {
     if (this.flickCooldown > 0) this.flickCooldown -= 1;
 
     if (this.inBurrow) {
-      this.temp -= 0.08;
+      // Burrowing cools the lizard, but stops at the green zone floor shown on
+      // the HUD, so a full burrow cannot freeze it from a normal temperature.
+      if (this.temp > BURROW_CHILL_FLOOR) {
+        this.temp = Math.max(BURROW_CHILL_FLOOR, this.temp - 0.08);
+      }
       this.burrowTimer -= 1;
       if (this.burrowTimer <= 0) {
         this.inBurrow = false;
