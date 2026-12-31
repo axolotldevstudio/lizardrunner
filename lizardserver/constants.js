@@ -11,6 +11,20 @@ const BOT_FILL_DELAY_MS = Number(process.env.BOT_FILL_DELAY_MS) || 8000;
 const MATCHMAKING_TIMEOUT_MS = Number(process.env.MATCHMAKING_TIMEOUT_MS) || 30000;
 const LOBBY_COUNTDOWN_MS = MATCHMAKING_TIMEOUT_MS;
 const PLAYER_RECONNECT_MS = Number(process.env.RECONNECT_TIMEOUT_MS) || 30000;
+// ── Social multiplayer ─────────────────────────────────────────────
+// Private friend rooms hold up to 4 players; public matchmaking stays 1v1
+// unless MAX_PLAYERS_PER_MATCH is raised.
+const ROOM_MAX_PLAYERS = Number(process.env.ROOM_MAX_PLAYERS) || 4;
+// How long a finished casual match waits for both players to ask for a rematch.
+const REMATCH_WAIT_MS = Number(process.env.REMATCH_WAIT_MS) || 30000;
+// Spectators per live match (watch link).
+const MAX_SPECTATORS_PER_MATCH = Number(process.env.MAX_SPECTATORS_PER_MATCH) || 20;
+// Preset quick chat lines and the minimum gap between two lines from one player.
+const QUICK_CHAT_MESSAGES = ['GG', 'Nice!', 'Oops!', 'Good luck!'];
+const QUICK_CHAT_COOLDOWN_MS = Number(process.env.QUICK_CHAT_COOLDOWN_MS) || 1500;
+// Friend presence checks and the daily online board.
+const FRIEND_NAMES_MAX = 50;
+const DAILY_BOARD_MAX_ROWS = 20;
 const MATCH_MAX_DURATION_MS = Number(process.env.MATCH_MAX_DURATION_MS) || 5 * 60 * 1000; // 5 minutes
 // When the match clock hits zero the match enters Frenzy overtime instead of
 // ending at once: hazards come faster, score is doubled, and the fun lasts
@@ -114,6 +128,13 @@ module.exports = {
   MATCHMAKING_TIMEOUT_MS,
   LOBBY_COUNTDOWN_MS,
   PLAYER_RECONNECT_MS,
+  ROOM_MAX_PLAYERS,
+  REMATCH_WAIT_MS,
+  MAX_SPECTATORS_PER_MATCH,
+  QUICK_CHAT_MESSAGES,
+  QUICK_CHAT_COOLDOWN_MS,
+  FRIEND_NAMES_MAX,
+  DAILY_BOARD_MAX_ROWS,
   MATCH_MAX_DURATION_MS,
   FRENZY_MAX_DURATION_MS,
   FRENZY_SCORE_MULTIPLIER,

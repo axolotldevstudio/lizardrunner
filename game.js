@@ -4,11 +4,14 @@ const BASE_W = 800;
 const BASE_H = 400;
 
 // Multiplayer track geometry, matching lizardserver/constants.js: hazards and
-// thermal zones scroll 720 base px in 60 ticks of 80 ms (150 px/sec at 800px).
+// thermal zones scroll 720 base px in 60 server ticks. The client converts
+// ticks to milliseconds with the tickRate sent in match_start, so 80 ms and
+// 50 ms servers both draw zones at the right speed.
 const MP_TRACK_PLAYER_X = 100;
 const MP_OBSTACLE_SPAWN_X = 820;
 const MP_OBSTACLE_EXIT_PROGRESS = 1.2;
-const MP_TRACK_SCROLL_PX_PER_MS = (MP_OBSTACLE_SPAWN_X - MP_TRACK_PLAYER_X) / (60 * 80);
+const MP_TRACK_SCROLL_TICKS = 60;
+const MP_TRACK_SCROLL_PX_PER_TICK = (MP_OBSTACLE_SPAWN_X - MP_TRACK_PLAYER_X) / MP_TRACK_SCROLL_TICKS;
 
 const TEMP_MIN     = 8;
 const TEMP_MAX     = 32;
@@ -70,6 +73,83 @@ function seededRandom(seedText) {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     return state / 4294967296;
   };
+}
+
+// ── Daily online board (UTC day) ────────────────────────────────────
+// Scores are sent to the multiplayer server, which stores the best score per
+// account or guest id and serves the top rows. Every call fails soft: the
+// game works the same when the board is offline.
+let dailyBoardFetchedAt = 0;
+
+function getDailyBoardBaseUrl() {
+  return (window.SERVER_CONFIG?.global || window.SERVER_CONFIG?.GLOBAL || window.CONFIG?.BACKEND_URL || '').replace(/\/$/, '');
+}
+
+function getDailyGuestId() {
+  let id = '';
+  try { id = localStorage.getItem('lizardrun_daily_guest_id') || ''; } catch (e) {}
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
+    id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    try { localStorage.setItem('lizardrun_daily_guest_id', id); } catch (e) {}
+  }
+  return id;
+}
+
+async function submitDailyScore(scoreValue) {
+  const base = getDailyBoardBaseUrl();
+  if (!base) return null;
+  const body = { score: Math.floor(Number(scoreValue) || 0) };
+  let name = 'Guest';
+  if (window.currentUser && typeof window.fbGetIdToken === 'function') {
+    const idToken = await window.fbGetIdToken();
+    if (idToken) {
+      body.idToken = idToken;
+      name = window.currentUser.username || 'Player';
+    }
+  }
+  if (!body.idToken) {
+    body.guestId = getDailyGuestId();
+    try { name = localStorage.getItem('lizardrun_guest_name') || name; } catch (e) {}
+  }
+  body.name = name;
+  try {
+    const res = await fetch(`${base}/daily/score`, {
+      method: 'POST',
+      mode: 'cors',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    return null;
+  }
+}
+
+async function fetchDailyBoard(limit = 5) {
+  const base = getDailyBoardBaseUrl();
+  if (!base) return null;
+  try {
+    const res = await fetch(`${base}/daily/board?limit=${encodeURIComponent(limit)}`, { mode: 'cors' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    return null;
+  }
+}
+
+async function refreshDailyBoardLine(force = false) {
+  if (window.CONFIG?.NG_BUILD) return;
+  if (!force && Date.now() - dailyBoardFetchedAt < 60000) return;
+  dailyBoardFetchedAt = Date.now();
+  const el = document.getElementById('daily-board-info');
+  if (!el) return;
+  const board = await fetchDailyBoard(3);
+  if (!board || !board.available || !Array.isArray(board.rows) || !board.rows.length) {
+    el.textContent = '';
+    return;
+  }
+  el.textContent = 'Daily online top: ' + board.rows.map((r, i) => `${i + 1}. ${r.name} ${r.score}m`).join(' · ');
 }
 
 function readStored(key, fallback) {
@@ -165,6 +245,7 @@ function refreshDailyUI() {
     });
     missionEl.textContent = 'Missions: ' + parts.join(' \u00b7 ');
   }
+  refreshDailyBoardLine();
 }
 
 let gameRunning = false;
@@ -178,7 +259,10 @@ let mpMatchId = null;
 let mpPredatorAlert = '';
 let mpObstacles = [];
 let mpLatency = 0;
-let mpServerTickRate = 20;
+let mpServerTickRate = 12.5;
+let mpSpectator = false;
+let mpLocalDead = false;
+let mpChatBubbles = {};
 let mpRenderPlayers = {};
 let mpPlayerStateHistory = {};
 let mpPingTimer = null;
@@ -543,6 +627,10 @@ new p5(function(p) {
 
     if (mpMyId && mpPlayers[mpMyId] && tuatara) {
       const me = mpPlayers[mpMyId];
+      // The server keeps a dead player in the room as a watcher until the
+      // match ends (important in 3-4 player rooms). Stop local input and tell
+      // the player they are out instead of letting them move a dead lizard.
+      mpLocalDead = me.alive === false;
       score = Math.floor(me.score || 0);
       temp = Number((me.temp || TEMP_START).toFixed(1));
       const serverLane = Math.max(0, Math.min(LANE_COUNT - 1, Number(me.lane ?? tuatara.lane ?? 1)));
@@ -616,9 +704,35 @@ new p5(function(p) {
       multiplayerMode = false;
       multiplayerRunning = false;
       gameOverKind = null;
+      mpSpectator = false;
+      mpLocalDead = false;
+      mpChatBubbles = {};
+      document.getElementById('mp-chat-bar')?.classList.add('hidden');
+      document.getElementById('go-rematch-btn')?.classList.add('hidden');
+      document.getElementById('go-rematch-msg')?.classList.add('hidden');
+      // Leaving the result screen ends the online session (no rematch socket).
+      window.multiplayer?.disconnect?.();
       const rb = document.getElementById('restart-btn');
       if (rb) rb.textContent = 'Play Again';
       refreshDailyUI();
+    });
+    document.getElementById('go-rematch-btn')?.addEventListener('click', () => {
+      const btn = document.getElementById('go-rematch-btn');
+      const msgEl = document.getElementById('go-rematch-msg');
+      if (!btn || btn.disabled || gameOverKind !== 'multiplayer') return;
+      btn.disabled = true;
+      btn.textContent = 'Requesting rematch...';
+      if (msgEl) { msgEl.textContent = 'Waiting for your rival to accept...'; msgEl.classList.remove('hidden'); }
+      window.multiplayer?.requestRematch?.();
+    });
+    document.querySelectorAll('.mp-chat-btn').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (!multiplayerRunning || mpSpectator) return;
+        const idx = Number(btn.dataset.index);
+        window.multiplayer?.sendChat?.(idx);
+        btn.blur();
+      });
     });
     const multiplayerBtn = document.getElementById('multiplayer-btn');
     if (multiplayerBtn) {
@@ -642,35 +756,39 @@ new p5(function(p) {
     // Multiplayer hooks from socket code
     const bindMultiplayerDiagnostics = () => {
       const socket = window.multiplayer?.socket;
-      if (!socket || socket.__lrBoundDiagnostics) return;
-      socket.__lrBoundDiagnostics = true;
-      mpPingDebugEnabled = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.CONFIG?.DEBUG === true;
-      socket.on('pong', (payload) => {
-        if (payload?.clientSentAt) {
-          updatePingMeasurement(Math.max(1, Date.now() - payload.clientSentAt), 'pong');
-        }
-      });
-      socket.on('connect', () => {
-        mpPingStatus = 'connecting';
-        mpPingSamples = [];
-        mpPingAverage = 0;
-        mpPingHighest = 0;
-        mpLatency = 0;
-        refreshMultiplayerPingUi();
-        if (mpPingDebugEnabled) console.debug('[PING] connected');
-      });
-      socket.on('disconnect', () => {
-        mpPingStatus = 'disconnected';
-        mpLatency = 0;
-        refreshMultiplayerPingUi();
-        if (mpPingDebugEnabled) console.debug('[PING] disconnected');
-      });
-      socket.on('connect_error', () => {
-        mpPingStatus = 'disconnected';
-        mpLatency = 0;
-        refreshMultiplayerPingUi();
-        if (mpPingDebugEnabled) console.debug('[PING] connection error');
-      });
+      if (!socket) return;
+      // Socket listeners are attached once per socket. The timer is (re)started
+      // on every call so ping works in the lobby and again after a rematch.
+      if (!socket.__lrBoundDiagnostics) {
+        socket.__lrBoundDiagnostics = true;
+        mpPingDebugEnabled = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.CONFIG?.DEBUG === true;
+        socket.on('pong', (payload) => {
+          if (payload?.clientSentAt) {
+            updatePingMeasurement(Math.max(1, Date.now() - payload.clientSentAt), 'pong');
+          }
+        });
+        socket.on('connect', () => {
+          mpPingStatus = 'connecting';
+          mpPingSamples = [];
+          mpPingAverage = 0;
+          mpPingHighest = 0;
+          mpLatency = 0;
+          refreshMultiplayerPingUi();
+          if (mpPingDebugEnabled) console.debug('[PING] connected');
+        });
+        socket.on('disconnect', () => {
+          mpPingStatus = 'disconnected';
+          mpLatency = 0;
+          refreshMultiplayerPingUi();
+          if (mpPingDebugEnabled) console.debug('[PING] disconnected');
+        });
+        socket.on('connect_error', () => {
+          mpPingStatus = 'disconnected';
+          mpLatency = 0;
+          refreshMultiplayerPingUi();
+          if (mpPingDebugEnabled) console.debug('[PING] connection error');
+        });
+      }
       if (mpPingTimer) {
         clearInterval(mpPingTimer);
         mpPingTimer = null;
@@ -684,6 +802,8 @@ new p5(function(p) {
           mpLatency = 0;
         }
       }, 1400);
+      // One sample right away so the lobby shows a ping without a wait.
+      if (socket.connected) socket.emit('ping', { clientSentAt: Date.now() });
     };
 
     // Stop the ping loop when a match ends or the connection closes, so no
@@ -698,14 +818,23 @@ new p5(function(p) {
       refreshMultiplayerPingUi();
     };
 
+    // Lobby hooks from multiplayer.js: measure ping as soon as the socket is
+    // connected (not only after a match starts), and stop on disconnect.
+    window.onMultiplayerConnected = () => { bindMultiplayerDiagnostics(); };
+    window.onMultiplayerPingStop = () => { stopMultiplayerPing(); };
+
     window.onMultiplayerMatchStart = (payload) => {
       mpMatchId = payload.matchId;
-      mpMyId = payload.myPlayerId || window.multiplayer?.playerId || window.multiplayer?.socket?.id || null;
+      mpSpectator = Boolean(payload.spectating || !payload.myPlayerId);
+      mpLocalDead = false;
+      mpMyId = mpSpectator ? null : (payload.myPlayerId || window.multiplayer?.playerId || window.multiplayer?.socket?.id || null);
       mpPlayers = {};
+      mpPlayerStateHistory = {};
+      mpChatBubbles = {};
       mpObstacles = [];
       mpObstacleHistory = {};
       mpObstacleKeySeq = 0;
-      mpServerTickRate = payload.tickRate || 20;
+      mpServerTickRate = payload.tickRate || 12.5;
       mpMatchDurationMs = Number(payload.durationMs) || 5 * 60 * 1000;
       mpFrenzy = false;
       mpZones = [];
@@ -735,22 +864,82 @@ new p5(function(p) {
       gameRunning = false;
       stopMultiplayerPing();
       const winnerIds = result.winnerIds || [];
-      const youWon = winnerIds.includes(mpMyId);
-      const title = youWon ? 'Victory!' : (winnerIds.length ? 'Defeat' : 'Match Over');
+      const winnerNames = (result.players || [])
+        .filter((pl) => winnerIds.includes(pl.id))
+        .map((pl) => pl.username || 'Player');
+      const youWon = !mpSpectator && winnerIds.includes(mpMyId);
+      let title;
       let reason;
-      if (result.reason === 'frenzyTimeout') {
-        reason = youWon
-          ? 'You survived the Frenzy overtime!'
-          : (winnerIds.length ? 'Your opponent survived the Frenzy overtime' : 'The Frenzy overtime ended');
+      if (mpSpectator) {
+        title = 'Match Over';
+        const names = winnerNames.length ? winnerNames.join(' & ') : '';
+        if (result.reason === 'frenzyTimeout') {
+          reason = names ? `${names} survived the Frenzy overtime!` : 'The Frenzy overtime ended';
+        } else {
+          reason = names ? `${names} won the match!` : 'The match has ended';
+        }
       } else {
-        reason = youWon
-          ? 'You outlasted your opponent'
-          : (winnerIds.length ? 'Your opponent lasted longer' : 'The match has ended');
+        title = youWon ? 'Victory!' : (winnerIds.length ? 'Defeat' : 'Match Over');
+        if (result.reason === 'frenzyTimeout') {
+          reason = youWon
+            ? 'You survived the Frenzy overtime!'
+            : (winnerIds.length ? 'Your opponent survived the Frenzy overtime' : 'The Frenzy overtime ended');
+        } else {
+          reason = youWon
+            ? 'You outlasted your opponent'
+            : (winnerIds.length ? 'Your opponent lasted longer' : 'The match has ended');
+        }
       }
       triggerDeath(title, reason, result);
     };
 
+    window.onMultiplayerQuickChat = (data) => {
+      if (!multiplayerRunning || !data) return;
+      const id = data.playerId ? String(data.playerId) : '';
+      const text = typeof data.text === 'string' ? data.text.slice(0, 24) : '';
+      if (!id || !text) return;
+      mpChatBubbles[id] = { text, until: performance.now() + 2600 };
+    };
+
+    window.onMultiplayerRematchUpdate = (data) => {
+      try {
+        if (!data || gameOverKind !== 'multiplayer') return;
+        const btn = document.getElementById('go-rematch-btn');
+        const msg = document.getElementById('go-rematch-msg');
+        if (!btn || !msg || btn.classList.contains('hidden')) return;
+        if (data.youRequested) {
+          btn.disabled = true;
+          btn.textContent = 'Rematch requested';
+          msg.textContent = data.requestedCount >= data.needed
+            ? 'Starting rematch...'
+            : 'Waiting for your rival to accept...';
+        } else {
+          btn.disabled = false;
+          btn.textContent = 'Rematch';
+          msg.textContent = data.requestedCount > 0 ? 'Your rival wants a rematch!' : '';
+        }
+        msg.classList.toggle('hidden', !msg.textContent);
+      } catch (e) {}
+    };
+
+    window.onMultiplayerRematchUnavailable = (data) => {
+      try {
+        const msgEl = document.getElementById('go-rematch-msg');
+        const btn = document.getElementById('go-rematch-btn');
+        const goVisible = gameoverScreen && !gameoverScreen.classList.contains('hidden');
+        if (!btn || !msgEl || gameOverKind !== 'multiplayer' || !goVisible || btn.classList.contains('hidden')) return;
+        btn.disabled = false;
+        btn.textContent = 'Rematch';
+        msgEl.textContent = data?.reason || 'Rematch is not available. Press New Match to play again.';
+        msgEl.classList.remove('hidden');
+      } catch (e) {}
+    };
+
     window.onMultiplayerDisconnect = () => {
+      mpSpectator = false;
+      mpLocalDead = false;
+      mpChatBubbles = {};
+      document.getElementById('mp-chat-bar')?.classList.add('hidden');
       if (!multiplayerRunning) return;
       multiplayerRunning = false;
       multiplayerMode = false;
@@ -902,6 +1091,7 @@ new p5(function(p) {
 
   function pressTouchControl(action) {
     if (!gameRunning || paused || !tuatara) return;
+    if (mpSpectator || mpLocalDead) return;
     const mp = multiplayerRunning && window.multiplayer?.socket;
     if (action === 'up' || action === 'down') {
       const dir = action === 'up' ? -1 : 1;
@@ -947,8 +1137,8 @@ new p5(function(p) {
 
   function releaseTouchControl(action) {
     if (action === 'sprint') {
-      if (multiplayerRunning && window.multiplayer?.socket) emitMultiplayerAction('sprint', { active: false });
-      else keys['Shift'] = false;
+      if (multiplayerRunning && !mpSpectator && !mpLocalDead && window.multiplayer?.socket) emitMultiplayerAction('sprint', { active: false });
+      else if (!mpSpectator && !mpLocalDead) keys['Shift'] = false;
     }
     // Lane buttons act on press, so there is nothing to release here.
   }
@@ -1075,6 +1265,7 @@ new p5(function(p) {
     pausedByOrientation = false;
     keys = {};
     setMobileControlsVisible(true);
+    document.getElementById('mp-chat-bar')?.classList.toggle('hidden', !isMultiplayer || mpSpectator);
 
     tuatara = {
       x: Math.round(100 * scaleX), lane: 1,
@@ -1166,6 +1357,12 @@ new p5(function(p) {
       multiplayerMode = false;
       multiplayerRunning = false;
       gameOverKind = null;
+      mpSpectator = false;
+      mpLocalDead = false;
+      mpChatBubbles = {};
+      document.getElementById('mp-chat-bar')?.classList.add('hidden');
+      document.getElementById('go-rematch-btn')?.classList.add('hidden');
+      document.getElementById('go-rematch-msg')?.classList.add('hidden');
       const rb = document.getElementById('restart-btn');
       if (rb) rb.textContent = 'Play Again';
       // Close the finished match's socket before reopening the lobby screen.
@@ -1174,6 +1371,34 @@ new p5(function(p) {
       return;
     }
     startGame(false, { daily: gameOverKind === 'daily' });
+  }
+
+  function drawMpChatBubble(id, x, y) {
+    const bubble = mpChatBubbles[id];
+    if (!bubble) return;
+    if (performance.now() > bubble.until) {
+      delete mpChatBubbles[id];
+      return;
+    }
+    p.push();
+    p.noStroke();
+    p.textAlign(p.CENTER, p.CENTER);
+    p.textSize(Math.max(10, Math.round(11 * sc)));
+    const tw = p.textWidth(bubble.text);
+    const bw = tw + Math.round(14 * sc);
+    const bh = Math.round(18 * sc);
+    p.fill(12, 24, 18, 215);
+    p.rect(x - bw / 2, y - bh, bw, bh, Math.round(6 * sc));
+    p.fill(240, 248, 230);
+    p.text(bubble.text, x, y - bh / 2);
+    p.pop();
+  }
+
+  function drawLocalChatBubble() {
+    if (!mpMyId) return;
+    const lane = tuatara?.visualLane ?? tuatara?.predictedLane ?? tuatara?.lane ?? 1;
+    const localX = Math.round(MP_TRACK_PLAYER_X * scaleX);
+    drawMpChatBubble(String(mpMyId), localX, laneY(lane) - 42 * sc);
   }
 
   function drawMultiplayerPlayers() {
@@ -1226,6 +1451,7 @@ new p5(function(p) {
       const display = pl.username || 'Opponent';
       p.text(alive ? display : display + ' 💀', 0, -17 * sc);
       p.pop();
+      drawMpChatBubble(String(id), x, y - 42 * sc);
     });
 
     if (mpPredatorAlert) {
@@ -1326,7 +1552,26 @@ new p5(function(p) {
       drawMultiplayerObstacles();
       drawMultiplayerPlayers();
       drawMultiplayerHUD();
-      drawLizard();
+      if (!mpSpectator && !mpLocalDead) {
+        drawLizard();
+        drawLocalChatBubble();
+      }
+      if (mpLocalDead && !mpSpectator) {
+        // Dead players stay in the room as watchers in 3-4 player matches.
+        p.push();
+        p.noStroke();
+        const bandH = Math.round(30 * sc);
+        const bandY = LANE_TOP + (LANE_COUNT * LANE_H - bandH) / 2;
+        p.fill(10, 16, 12, 190);
+        p.rect(0, bandY, W, bandH);
+        p.fill(255, 225, 190);
+        p.textAlign(p.CENTER, p.CENTER);
+        p.textStyle(p.BOLD);
+        p.textSize(Math.max(12, Math.round(15 * sc)));
+        p.text("You're out! Watching the rest of the match...", W / 2, bandY + bandH / 2);
+        p.textStyle(p.NORMAL);
+        p.pop();
+      }
       refreshPerfDebugOverlay();
       return;
     }
@@ -1719,7 +1964,9 @@ new p5(function(p) {
   function getMultiplayerZonesForDraw() {
     if (!mpZones.length) return [];
     const dtMs = Math.min(160, Math.max(0, performance.now() - mpZoneSyncAt));
-    const drift = dtMs * MP_TRACK_SCROLL_PX_PER_MS; // same base speed as the server's zones
+    // Same base speed as the server's zones for the current tick rate.
+    const pxPerMs = MP_TRACK_SCROLL_PX_PER_TICK * (Number(mpServerTickRate) || 12.5) / 1000;
+    const drift = dtMs * pxPerMs;
     return mpZones.map((z) => {
       const laneA = Math.max(0, Math.min(LANE_COUNT - 1, Math.floor((Number(z.yTop) || 0) / 100)));
       const laneB = Math.max(laneA, Math.min(LANE_COUNT - 1, Math.floor(((Number(z.yBot) || 100) - 1) / 100)));
@@ -2123,7 +2370,13 @@ new p5(function(p) {
     // Small status line under the bars: active shield, or a simple match label.
     p.textAlign(p.LEFT, p.BASELINE);
     p.textSize(Math.max(8, Math.round(8.5 * sy)));
-    if (tuatara && tuatara.shieldHits > 0) {
+    if (mpSpectator) {
+      p.fill(150, 200, 255);
+      p.text('Spectating', padX, Math.round(56 * sy));
+    } else if (mpLocalDead) {
+      p.fill(255, 160, 140);
+      p.text('You are out', padX, Math.round(56 * sy));
+    } else if (tuatara && tuatara.shieldHits > 0) {
       p.fill(120, 185, 255);
       p.text('Shield x' + tuatara.shieldHits, padX, Math.round(56 * sy));
     } else if (mpFrenzy) {
@@ -2139,11 +2392,14 @@ new p5(function(p) {
     p.textAlign(p.CENTER, p.BASELINE);
     p.fill(160, 170, 150);
     p.textSize(Math.max(8, Math.round(9 * sy)));
-    p.text('DISTANCE', cx, Math.round(11 * sy));
+    p.text(mpSpectator ? 'TOP SCORE' : 'DISTANCE', cx, Math.round(11 * sy));
     p.fill(238, 228, 170);
     p.textSize(Math.max(13, Math.round(19 * sy)));
     p.textStyle(p.BOLD);
-    p.text(score + 'm', cx, Math.round(32 * sy));
+    const shownScore = mpSpectator
+      ? Math.max(0, ...Object.values(mpPlayers || {}).map((pl) => Math.floor(Number(pl?.score) || 0)))
+      : score;
+    p.text(shownScore + 'm', cx, Math.round(32 * sy));
     p.textStyle(p.NORMAL);
     // Match clock, then the Frenzy overtime clock. Both count down smoothly
     // between server snapshots.
@@ -2184,9 +2440,9 @@ new p5(function(p) {
     // information is the rival's temperature: are they close to a death?
     const oppEntry = Object.entries(mpPlayers || {}).find(([id]) => id !== mpMyId);
     const oppTemp = oppEntry ? Number(oppEntry[1]?.temp) : NaN;
-    let rivalLabel = 'WAITING';
+    let rivalLabel = mpSpectator ? `PLAYERS ${Object.keys(mpPlayers || {}).length}` : 'WAITING';
     let rivalColor = p.color(190, 205, 185);
-    if (oppEntry && Number.isFinite(oppTemp)) {
+    if (!mpSpectator && oppEntry && Number.isFinite(oppTemp)) {
       rivalLabel = 'RIVAL ' + oppTemp.toFixed(0) + (pillW < 96 ? '°' : '°C');
       if (oppTemp > TEMP_SAFE_HI) rivalColor = p.color(255, 170, 110);
       else if (oppTemp < TEMP_SAFE_LO) rivalColor = p.color(140, 195, 255);
@@ -2400,6 +2656,11 @@ new p5(function(p) {
     setMobileControlsVisible(false);
     window.LRAudio?.play(String(title || '').includes('Victory') ? 'best' : 'death');
     const restartBtnEl = document.getElementById('restart-btn');
+    const rematchBtnEl = document.getElementById('go-rematch-btn');
+    const rematchMsgEl = document.getElementById('go-rematch-msg');
+    if (rematchBtnEl) rematchBtnEl.classList.add('hidden');
+    if (rematchMsgEl) rematchMsgEl.classList.add('hidden');
+    document.getElementById('mp-chat-bar')?.classList.add('hidden');
 
     // ── Multiplayer: server is authoritative. Stats/leaderboard were already
     // recorded server-side (stats.js). Never touch single-player scales or
@@ -2407,20 +2668,34 @@ new p5(function(p) {
     // doing so would both pollute that leaderboard and let a client fake
     // currency by just sitting in a multiplayer match.
     if (multiplayerMode && mpResult) {
-      const me = (mpResult.players || []).find(p => p.id === mpMyId);
-      const opponent = (mpResult.players || []).find(p => p.id !== mpMyId);
+      const watching = Boolean(mpSpectator);
+      const me = watching ? null : (mpResult.players || []).find(p => p.id === mpMyId);
+      // In 3-4 player rooms show the strongest rival in the Best slot.
+      const opponent = (mpResult.players || [])
+        .filter((pl) => pl.id !== mpMyId)
+        .sort((x, y) => (Number(y.score) || 0) - (Number(x.score) || 0))[0];
+      const winnerNames = (mpResult.players || [])
+        .filter((pl) => (mpResult.winnerIds || []).includes(pl.id))
+        .map((pl) => pl.username || 'Player');
 
       document.getElementById('go-title').textContent  = title;
       document.getElementById('go-reason').textContent = reason;
-      window.__lrLastScore = me ? Math.floor(me.score || 0) : score;
-      document.getElementById('go-score').textContent  = (me ? Math.floor(me.score || 0) : score) + 'm';
-      document.getElementById('go-earned').textContent = `${(me?.kills) || 0} kills`;
-      document.getElementById('go-best').textContent   = opponent
-        ? `${opponent.username || 'Opponent'}: ${Math.floor(opponent.score || 0)}m`
-        : '—';
-      document.getElementById('go-icon').textContent   = title.includes('Victory') ? '🏆' : '💀';
+      window.__lrLastScore = me ? Math.floor(me.score || 0) : 0;
+      document.getElementById('go-score').textContent  = me ? Math.floor(me.score || 0) + 'm' : '—';
+      document.getElementById('go-earned').textContent = me ? `${(me.kills) || 0} kills` : `${(mpResult.players || []).length} players`;
+      document.getElementById('go-best').textContent   = watching
+        ? (winnerNames.length ? winnerNames.join(' & ') + ' won' : '—')
+        : (opponent ? `${opponent.username || 'Opponent'}: ${Math.floor(opponent.score || 0)}m` : '—');
+      document.getElementById('go-icon').textContent   = title.includes('Victory') ? '🏆' : (watching ? '👀' : '💀');
       gameOverKind = 'multiplayer';
       if (restartBtnEl) restartBtnEl.textContent = 'New Match';
+      if (rematchBtnEl) {
+        const canRematch = !watching && mpResult.mode !== 'ranked';
+        rematchBtnEl.classList.toggle('hidden', !canRematch);
+        rematchBtnEl.disabled = false;
+        rematchBtnEl.textContent = 'Rematch';
+      }
+      if (rematchMsgEl) { rematchMsgEl.textContent = ''; rematchMsgEl.classList.add('hidden'); }
       window.fbTrack?.('multiplayer_match_end', {
         mode: mpResult.mode || 'casual',
         result: title,
@@ -2545,6 +2820,27 @@ new p5(function(p) {
         dailyMsg.classList.add('hidden');
       }
     }
+    // Daily online board: submit this run and show today's top rows.
+    const dailyBoardEl = document.getElementById('go-daily-board');
+    if (dailyBoardEl) {
+      dailyBoardEl.classList.add('hidden');
+      dailyBoardEl.textContent = '';
+      if (dailyMode && score > 0 && !window.CONFIG?.NG_BUILD) {
+        // Do not hold up the result screen while the board request runs.
+        const runScore = Math.floor(score);
+        (async () => {
+          try {
+            await submitDailyScore(runScore);
+            const board = await fetchDailyBoard(5);
+            if (board && board.available && Array.isArray(board.rows) && board.rows.length) {
+              dailyBoardEl.textContent = 'Daily online top: ' + board.rows.map((r, i) => `${i + 1}. ${r.name} ${r.score}m`).join(' \u00b7 ');
+              dailyBoardEl.classList.remove('hidden');
+            }
+          } catch (e) {}
+        })();
+      }
+    }
+    if (dailyMode) dailyBoardFetchedAt = 0;
     refreshDailyUI();
 
     gameoverScreen.classList.remove('hidden');
@@ -2562,6 +2858,7 @@ new p5(function(p) {
     const k = p.keyCode;
     if (window.CONFIG?.DEBUG) console.debug('[GAME] keyPressed', { key: p.key, keyCode: k });
     if (multiplayerRunning && window.multiplayer?.socket) {
+      if (mpSpectator || mpLocalDead) return;
       const currentLane = Number.isFinite(tuatara?.visualLane)
         ? tuatara.visualLane
         : (Number.isFinite(tuatara?.predictedLane) ? tuatara.predictedLane : (Number.isFinite(tuatara?.serverLane) ? tuatara.serverLane : (tuatara?.lane ?? 1)));
@@ -2618,7 +2915,7 @@ new p5(function(p) {
     if (k===32) keys[' ']         = false;
     if (k===16) {
       keys['Shift'] = false;
-      if (multiplayerRunning && window.multiplayer?.socket) {
+      if (multiplayerRunning && !mpSpectator && !mpLocalDead && window.multiplayer?.socket) {
         window.multiplayer.socket.emit('input', { type: 'sprint', active: false });
       }
     }

@@ -1284,3 +1284,103 @@ body.mobile-controls-active #copyright-notice { display: none; }
   body.touch-device .pause-option { padding: 5px 8px; font-size: 11px; }
   body.touch-device .start-option { margin-top: 0; padding: 3px 9px; font-size: 10.5px; }
 }
+
+/* ── Social multiplayer (rooms, friends, history, quick chat) ─────── */
+#multiplayer-content { max-height: calc(100vh - 24px); overflow-y: auto; }
+.mp-panel {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.mp-panel-title { color: var(--text); font-weight: 700; font-size: 12px; }
+.mp-hint { color: var(--text-faint); font-size: 11px; margin: 0; }
+.mp-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; width: 100%; }
+.mp-row input {
+  flex: 1 1 100px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text);
+  font-size: 13px;
+}
+.mp-row button, .mp-panel button {
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.mp-row button:disabled, .mp-panel button:disabled { opacity: 0.38; cursor: not-allowed; }
+.mp-row button:not(:disabled):hover, .mp-panel button:not(:disabled):hover { transform: translateY(-1px); }
+#mp-room-start-btn { background: linear-gradient(135deg, var(--green), var(--green-dark)); color: #052309; border: none; }
+#mp-room-code { letter-spacing: 2px; color: var(--amber); font-size: 15px; margin-left: 4px; }
+#mp-room-players, #mp-friends-list, #mp-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 112px;
+  overflow-y: auto;
+}
+#mp-room-players li, #mp-friends-list li, #mp-history-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+}
+.mp-friend-online { color: var(--green); font-size: 11px; }
+.mp-friend-offline { color: var(--text-faint); font-size: 11px; }
+.mp-mini-btn {
+  padding: 2px 7px !important;
+  font-size: 11px !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  color: var(--text-dim) !important;
+}
+#go-rematch-btn { background: linear-gradient(135deg, var(--amber), #c9922a); color: #241800; border: none; }
+#go-rematch-msg, #go-daily-board { margin: 4px 0 0; font-size: 12.5px; color: var(--amber); text-align: center; }
+#daily-board-info { color: var(--text-faint); }
+#mp-chat-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  z-index: 30;
+  pointer-events: auto;
+}
+.mp-chat-btn {
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 24, 18, 0.78);
+  color: #e9f3df;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.mp-chat-btn:hover { background: rgba(30, 55, 38, 0.92); }
+@media (max-width: 640px) {
+  #mp-chat-bar { bottom: 6px; gap: 4px; }
+  .mp-chat-btn { padding: 5px 8px; font-size: 11px; }
+}

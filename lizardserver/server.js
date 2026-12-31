@@ -8,10 +8,18 @@ const { initFirebase, getAdmin, getRtdb, isFirebaseReady } = require('./firebase
 const Player = require('./player');
 const Match = require('./game');
 const Matchmaking = require('./matchmaking');
-const { PLAYER_RECONNECT_MS, MAX_LOBBY_PLAYERS, LOBBY_COUNTDOWN_MS, MIN_PLAYERS_TO_START, MAX_PLAYERS_PER_MATCH, MAX_SINGLEPLAYER_SCORE } = require('./constants');
+const Lobby = require('./lobby');
+const { Bot } = require('./bot');
+const {
+  PLAYER_RECONNECT_MS, MAX_LOBBY_PLAYERS, LOBBY_COUNTDOWN_MS, MIN_PLAYERS_TO_START,
+  MAX_PLAYERS_PER_MATCH, MAX_SINGLEPLAYER_SCORE, ROOM_MAX_PLAYERS, REMATCH_WAIT_MS,
+  MAX_SPECTATORS_PER_MATCH, QUICK_CHAT_MESSAGES, QUICK_CHAT_COOLDOWN_MS,
+  FRIEND_NAMES_MAX, DAILY_BOARD_MAX_ROWS
+} = require('./constants');
 const { fetchMultiplayerLeaderboard } = require('./stats');
 const { applyRankedMatchResult } = require('./elo');
 const os = require('os');
+const crypto = require('crypto');
 
 function normalizePublicUsername(value) {
   if (!value || typeof value !== 'string') return null;
@@ -161,11 +169,17 @@ function createServerInstance(port = process.env.PORT || 3001) {
   });
 
   const playersByFirebaseUid = new Map();
+  // Guest sessions are keyed by a random per-tab token so a refreshed page can
+  // resume as the same guest player (accounts resume by Firebase uid instead).
+  const playersByResumeToken = new Map();
   const matches = new Map();
   const timers = new Set();
 
   function removePlayerMappings(player) {
     playersByFirebaseUid.delete(player.firebaseUid);
+    if (player.resumeToken && playersByResumeToken.get(player.resumeToken) === player) {
+      playersByResumeToken.delete(player.resumeToken);
+    }
   }
 
   function trackTimer(timer) {
@@ -205,8 +219,13 @@ function createServerInstance(port = process.env.PORT || 3001) {
       }
     }
 
+    let resumedGuest = null;
+    if (!firebaseUid && typeof auth.resumeToken === 'string') {
+      const existing = playersByResumeToken.get(auth.resumeToken);
+      if (existing && existing.isGuest) resumedGuest = existing;
+    }
     if (!firebaseUid) {
-      firebaseUid = socket.id;
+      firebaseUid = resumedGuest ? resumedGuest.firebaseUid : socket.id;
       isGuest = true;
     }
 
@@ -242,6 +261,8 @@ function createServerInstance(port = process.env.PORT || 3001) {
     let player = playersByFirebaseUid.get(firebaseUid);
     if (!player) {
       player = new Player(firebaseUid, socket, displayName);
+      player.resumeToken = crypto.randomBytes(12).toString('hex');
+      playersByResumeToken.set(player.resumeToken, player);
       playersByFirebaseUid.set(firebaseUid, player);
     } else {
       player.displayName = displayName || player.displayName || 'Player';
@@ -249,35 +270,190 @@ function createServerInstance(port = process.env.PORT || 3001) {
     }
     player.isGuest = isGuest;
 
+    // Reconnect to a live match: the player object and match are still here, so
+    // re-attach the new socket and send the match start payload again.
     if (player.match) {
       socket.join(player.match.id);
+      socket.emit('match_resume', player.match.getStartPayload(player.id));
       player.match.sendStateToPlayer(player);
     }
 
     return player;
   }
 
-  function getLobbyPayload(player) {
-    const lobby = player.lobby;
+  // ── Social multiplayer state ─────────────────────────────────────
+  // Private friend rooms (code -> lobby while waiting, code -> match while live)
+  const roomsByCode = new Map();
+  const activeRoomMatches = new Map();
+  const matchRoomCodes = new Map();
+  // Finished casual matches waiting for both players to ask for a rematch.
+  const rematchEntries = new Map();
+
+  function getServerInfo() {
+    let online = 0;
+    playersByFirebaseUid.forEach((p) => {
+      if (p.socket && p.socket.connected) online += 1;
+    });
     return {
-      lobbyId: lobby?.id || null,
-      status: lobby?.status || 'idle',
-      players: lobby?.players.map((p) => ({ id: p.id })) || [],
-      count: lobby?.players.length || 0,
-      maxPlayers: MAX_LOBBY_PLAYERS,
-      countdownMs: lobby?.countdownStart ? Math.max(0, (lobby.countdown || LOBBY_COUNTDOWN_MS) - (Date.now() - lobby.countdownStart)) : 0
+      online,
+      matches: matches.size,
+      rooms: roomsByCode.size,
+      region: process.env.SERVER_REGION || process.env.SERVER_ID || 'global'
     };
   }
 
-  const matchmaking = new Matchmaking(io, (lobby, lobbyPlayers) => {
+  function makeRoomCode() {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for (let attempt = 0; attempt < 50; attempt++) {
+      let code = '';
+      for (let i = 0; i < 4; i++) {
+        code += alphabet[Math.floor(Math.random() * alphabet.length)];
+      }
+      if (!roomsByCode.has(code) && !activeRoomMatches.has(code)) return code;
+    }
+    return 'R' + Math.floor(1000 + Math.random() * 9000);
+  }
+
+  function getIdleLobbyPayload() {
+    return {
+      lobbyId: null,
+      status: 'idle',
+      players: [],
+      count: 0,
+      maxPlayers: MAX_LOBBY_PLAYERS,
+      countdownMs: 0,
+      isPrivate: false,
+      roomCode: null,
+      hostId: null
+    };
+  }
+
+  function getLobbyPayload(player) {
+    const lobby = player.lobby;
+    if (!lobby) return getIdleLobbyPayload();
+    return lobby.getUpdatePayload();
+  }
+
+  // Move a socket into a live match as a read-only spectator. Players in a
+  // match cannot watch another one: one socket would receive two state
+  // streams and the client would mix both matches.
+  function spectateSocket(socket, match, player = null) {
+    if (!match || match.finished) {
+      socket.emit('spectate_error', { message: 'Match not found or already ended.' });
+      return false;
+    }
+    if (player && player.match) {
+      socket.emit('spectate_error', { message: 'Finish your match before watching another one.' });
+      return false;
+    }
+    for (const liveMatch of matches.values()) {
+      if (liveMatch !== match && liveMatch.spectators && liveMatch.spectators.has(socket.id)) {
+        socket.emit('spectate_error', { message: 'You are already watching another match.' });
+        return false;
+      }
+    }
+    if (match.spectators.has(socket.id)) {
+      match.sendStateToSocket(socket);
+      return true;
+    }
+    if (match.spectators.size >= MAX_SPECTATORS_PER_MATCH) {
+      socket.emit('spectate_error', { message: 'Spectator seats are full.' });
+      return false;
+    }
+    match.spectators.add(socket.id);
+    socket.join(match.id);
+    socket.emit('spectate_start', match.getStartPayload(null, { spectating: true }));
+    match.sendStateToSocket(socket);
+    return true;
+  }
+
+  function registerRematch(match) {
+    // Ranked stays one match only: a rematch would skip the queue and the
+    // Elo spread check. Casual matches (including rooms) can rematch.
+    if (match.mode === 'ranked') return;
+    const humans = match.players.filter((p) => !p.isBot && p.socket && p.socket.connected);
+    if (!humans.length) return;
+    const entry = { id: match.id, mode: match.mode || 'casual', humans, requested: new Set(), timer: null };
+    entry.timer = setTimeout(() => {
+      if (rematchEntries.get(entry.id) === entry) destroyRematch(entry, 'Rematch timed out');
+    }, REMATCH_WAIT_MS);
+    if (entry.timer.unref) entry.timer.unref();
+    rematchEntries.set(entry.id, entry);
+    humans.forEach((p) => { p.rematchEntry = entry; });
+  }
+
+  function destroyRematch(entry, reason, exceptSocket = null) {
+    if (!entry || rematchEntries.get(entry.id) !== entry) return;
+    rematchEntries.delete(entry.id);
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.humans.forEach((p) => {
+      if (p.rematchEntry === entry) p.rematchEntry = null;
+      const sock = p.socket;
+      if (sock && sock !== exceptSocket && sock.connected) {
+        sock.emit('rematch_unavailable', { reason });
+      }
+    });
+  }
+
+  // A human who queues again, enters a room, joins a new match or disconnects
+  // is no longer waiting for a rematch.
+  function leaveRematch(player) {
+    const entry = player.rematchEntry;
+    if (!entry) return;
+    destroyRematch(entry, 'Rival left', player.socket);
+  }
+
+  function startRematch(entry) {
+    rematchEntries.delete(entry.id);
+    if (entry.timer) clearTimeout(entry.timer);
+    const humans = entry.humans.filter((p) => p.socket && p.socket.connected);
+    entry.humans.forEach((p) => { if (p.rematchEntry === entry) p.rematchEntry = null; });
+    if (!humans.length) return;
+    const players = [...humans];
+    while (players.length < MIN_PLAYERS_TO_START) {
+      players.push(Bot.create());
+    }
+    const mode = entry.mode === 'ranked' ? 'casual' : entry.mode;
+    const match = new Match(io, players, (finishedMatch) => {
+      matches.delete(finishedMatch.id);
+      registerRematch(finishedMatch);
+    }, { mode });
+    matches.set(match.id, match);
+    players.forEach((p) => {
+      p.match = match;
+      p.lobby = null;
+    });
+    match.start();
+  }
+
+  function startMatch(lobby, lobbyPlayers) {
+    const mode = lobby.mode || 'casual';
+    const roomCode = lobby.roomCode || null;
     const match = new Match(io, lobbyPlayers, (finishedMatch) => {
       matches.delete(finishedMatch.id);
-    }, { mode: lobby.mode || 'casual' });
+      const code = matchRoomCodes.get(finishedMatch.id);
+      if (code) {
+        matchRoomCodes.delete(finishedMatch.id);
+        if (activeRoomMatches.get(code) === finishedMatch.id) activeRoomMatches.delete(code);
+      }
+      registerRematch(finishedMatch);
+    }, { mode });
     matches.set(match.id, match);
+    if (roomCode) {
+      roomsByCode.delete(roomCode);
+      activeRoomMatches.set(roomCode, match.id);
+      matchRoomCodes.set(match.id, roomCode);
+    }
     lobbyPlayers.forEach((player) => {
+      leaveRematch(player);
       player.match = match;
     });
     match.start();
+    return match;
+  }
+
+  const matchmaking = new Matchmaking(io, (lobby, lobbyPlayers) => {
+    startMatch(lobby, lobbyPlayers);
   });
 
   app.get('/', (req, res) => {
@@ -292,6 +468,8 @@ function createServerInstance(port = process.env.PORT || 3001) {
     const health = {
       players: playersByFirebaseUid.size,
       matches: matches.size,
+      rooms: roomsByCode.size,
+      region: process.env.SERVER_REGION || process.env.SERVER_ID || 'global',
       uptime: `${process.uptime().toFixed(1)}s`,
       memory: process.memoryUsage(),
       cpu: os.platform() === 'win32' ? 'unsupported' : os.loadavg(),
@@ -460,15 +638,142 @@ function createServerInstance(port = process.env.PORT || 3001) {
     }
   });
 
+  // ── Daily online board (UTC day) ─────────────────────────────────
+  // One best score per account (verified idToken) or per guest id. Scores are
+  // client-computed like the solo leaderboard, so they are capped at the same
+  // plausibility limit and stored under the admin SDK (no client DB writes).
+  function getUtcDayKey() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  // Simple per-IP limiter so one client cannot flood the board with writes.
+  const DAILY_SUBMIT_LIMIT_PER_MIN = 20;
+  const DAILY_BOARD_MAX_ENTRIES = 500;
+  const dailySubmitHits = new Map();
+  function allowDailySubmit(ip) {
+    const now = Date.now();
+    if (dailySubmitHits.size > 1000) {
+      for (const [key, entry] of dailySubmitHits) {
+        if (now - entry.start > 60000) dailySubmitHits.delete(key);
+      }
+    }
+    const hit = dailySubmitHits.get(ip) || { count: 0, start: now };
+    if (now - hit.start > 60000) {
+      hit.count = 0;
+      hit.start = now;
+    }
+    hit.count += 1;
+    dailySubmitHits.set(ip, hit);
+    return hit.count <= DAILY_SUBMIT_LIMIT_PER_MIN;
+  }
+
+  app.get('/daily/board', async (req, res) => {
+    const date = getUtcDayKey();
+    try {
+      const rtdb = getRtdb();
+      if (!rtdb) return res.json({ date, rows: [], available: false });
+      const parsed = Number.parseInt(req.query.limit, 10);
+      const limit = Number.isFinite(parsed) ? Math.max(1, Math.min(parsed, DAILY_BOARD_MAX_ROWS)) : 10;
+      const snap = await rtdb.ref(`daily/${date}`).once('value');
+      const rows = Object.values(snap.val() || {})
+        .map((entry) => ({
+          name: normalizePublicUsername(entry && entry.name) || 'Player',
+          score: Math.floor(Number(entry && entry.score) || 0),
+          updatedAt: (entry && entry.updatedAt) || null,
+        }))
+        .filter((row) => row.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+      res.json({ date, rows, available: true });
+    } catch (err) {
+      console.error('[SERVER] Failed to load daily board:', err);
+      res.status(500).json({ error: 'Failed to load daily board' });
+    }
+  });
+
+  app.post('/daily/score', async (req, res) => {
+    try {
+      const rtdb = getRtdb();
+      const adminClient = getAdmin();
+      if (!rtdb) return res.status(503).json({ error: 'Daily board unavailable' });
+      if (!allowDailySubmit(req.ip || 'unknown')) {
+        return res.status(429).json({ error: 'Too many daily board submissions. Try again in a minute.' });
+      }
+      const body = req.body || {};
+      const scoreValue = Math.floor(Number(body.score));
+      if (!Number.isFinite(scoreValue) || scoreValue <= 0 || scoreValue > MAX_SINGLEPLAYER_SCORE) {
+        return res.status(400).json({ error: 'Score is not plausible' });
+      }
+      let name = normalizePublicUsername(body.name) || 'Guest';
+      let key;
+      const idToken = typeof body.idToken === 'string' ? body.idToken : null;
+      if (idToken) {
+        if (!adminClient) return res.status(503).json({ error: 'Daily board unavailable' });
+        try {
+          const decoded = await adminClient.auth().verifyIdToken(idToken);
+          key = `u_${decoded.uid}`;
+          // Accounts always appear under their saved username, not a typed name.
+          try {
+            const userSnap = await rtdb.ref(`users/${decoded.uid}/username`).once('value');
+            name = normalizePublicUsername(userSnap.val()) || normalizePublicUsername(decoded.name) || 'Player';
+          } catch (e) {
+            name = normalizePublicUsername(decoded.name) || 'Player';
+          }
+        } catch (err) {
+          return res.status(401).json({ error: 'Unauthorized score submission' });
+        }
+      } else {
+        const guestId = typeof body.guestId === 'string' ? body.guestId.trim() : '';
+        if (!/^[A-Za-z0-9_-]{8,64}$/.test(guestId)) {
+          return res.status(400).json({ error: 'Missing player id' });
+        }
+        key = `g_${guestId}`;
+      }
+      const date = getUtcDayKey();
+      const dayRef = rtdb.ref(`daily/${date}`);
+      const daySnap = await dayRef.once('value');
+      const dayRows = daySnap.val() || {};
+      const existing = dayRows[key] || {};
+      const prevBest = Number(existing.score) || 0;
+      const isNewKey = !(key in dayRows);
+      if (isNewKey && Object.keys(dayRows).length >= DAILY_BOARD_MAX_ENTRIES) {
+        return res.status(429).json({ error: 'Daily board is full for today. Try again tomorrow.' });
+      }
+      if (scoreValue > prevBest) {
+        await rtdb.ref(`daily/${date}/${key}`).set({ name, score: scoreValue, updatedAt: Date.now() });
+      }
+      res.json({ updated: scoreValue > prevBest, date, name, score: Math.max(prevBest, scoreValue) });
+    } catch (err) {
+      console.error('[SERVER] Failed to save daily score:', err);
+      res.status(500).json({ error: 'Failed to save daily score' });
+    }
+  });
+
   io.on('connection', async (socket) => {
     const player = await getPlayer(socket);
     console.log('connected:', player.id, 'firebaseUid=', player.firebaseUid, 'socketId=', player.socketId);
 
-    socket.emit('connected', { playerId: player.id, firebaseUid: player.firebaseUid, socketId: player.socketId, username: player.displayName });
+    socket.emit('connected', {
+      playerId: player.id,
+      firebaseUid: player.firebaseUid,
+      socketId: player.socketId,
+      username: player.displayName,
+      resumeToken: player.resumeToken || null,
+      ...getServerInfo()
+    });
     socket.emit('lobby_update', getLobbyPayload(player));
 
     socket.on('find_match', async (payload = {}) => {
       try {
+        leaveRematch(player);
+        // Searching public matchmaking leaves a private friend room first.
+        if (player.lobby && player.lobby.isPrivate) {
+          const oldRoom = player.lobby;
+          const oldCode = oldRoom.roomCode;
+          matchmaking.leaveQueue(player);
+          if (oldCode && oldRoom.players.length === 0) roomsByCode.delete(oldCode);
+          socket.emit('lobby_update', getIdleLobbyPayload());
+        }
         // Each search gets a token. A cancel (or a newer search) changes the
         // token, so this async search stops instead of queueing afterwards.
         const searchToken = (player.searchToken || 0) + 1;
@@ -522,6 +827,164 @@ function createServerInstance(port = process.env.PORT || 3001) {
       matchmaking.leaveQueue(player);
     });
 
+    socket.on('get_server_info', () => {
+      socket.emit('server_info', getServerInfo());
+    });
+
+    // ── Quick chat (preset lines only) ───────────────────────────────
+    socket.on('quick_chat', (payload = {}) => {
+      if (!player.match) return;
+      const index = Number(payload && payload.index);
+      if (!Number.isInteger(index) || index < 0 || index >= QUICK_CHAT_MESSAGES.length) return;
+      const now = Date.now();
+      if (player.lastQuickChatAt && now - player.lastQuickChatAt < QUICK_CHAT_COOLDOWN_MS) return;
+      player.lastQuickChatAt = now;
+      player.match.broadcast('quick_chat', {
+        playerId: player.id,
+        index,
+        text: QUICK_CHAT_MESSAGES[index]
+      });
+    });
+
+    // ── Friends list presence (names are stored on the client) ───────
+    socket.on('check_friends', (payload = {}) => {
+      const rawNames = Array.isArray(payload && payload.names) ? payload.names.slice(0, FRIEND_NAMES_MAX) : [];
+      const wanted = new Set();
+      rawNames.forEach((raw) => {
+        const name = normalizePublicUsername(typeof raw === 'string' ? raw : '');
+        if (name) wanted.add(name.toLowerCase());
+      });
+      const online = [];
+      if (wanted.size) {
+        playersByFirebaseUid.forEach((p) => {
+          if (p === player || p.isBot || !p.socket || !p.socket.connected) return;
+          const name = normalizePublicUsername(p.displayName);
+          if (name && wanted.has(name.toLowerCase()) && !online.some((n) => n.toLowerCase() === name.toLowerCase())) {
+            online.push(name);
+          }
+        });
+      }
+      socket.emit('friends_status', { online });
+    });
+
+    // ── Private friend rooms (2-4 players, code or link) ─────────────
+    socket.on('create_room', () => {
+      try {
+        if (player.match) return;
+        if (player.lobby && player.lobby.isPrivate) {
+          socket.emit('room_created', { code: player.lobby.roomCode });
+          socket.emit('lobby_update', getLobbyPayload(player));
+          return;
+        }
+        leaveRematch(player);
+        matchmaking.leaveQueue(player);
+        const code = makeRoomCode();
+        const lobby = new Lobby(io, (readyLobby, lobbyPlayers) => startMatch(readyLobby, lobbyPlayers), 'casual', {
+          isPrivate: true,
+          maxPlayers: ROOM_MAX_PLAYERS,
+          hostId: player.id,
+          roomCode: code
+        });
+        roomsByCode.set(code, lobby);
+        lobby.addPlayer(player);
+        socket.emit('room_created', { code });
+      } catch (err) {
+        console.warn('[SERVER] create_room failed:', err && err.message ? err.message : err);
+      }
+    });
+
+    socket.on('join_room', (payload = {}) => {
+      try {
+        const code = String((payload && payload.code) || '').trim().toUpperCase().slice(0, 8);
+        if (!code) return;
+        const lobby = roomsByCode.get(code);
+        if (lobby && lobby.status !== 'started') {
+          if (lobby.players.includes(player)) {
+            socket.emit('lobby_update', getLobbyPayload(player));
+            return;
+          }
+          if (lobby.status !== 'waiting' || lobby.players.length >= lobby.maxPlayers) {
+            socket.emit('room_error', { code, message: 'That room is full or already starting.' });
+            return;
+          }
+          if (player.match) return;
+          leaveRematch(player);
+          matchmaking.leaveQueue(player);
+          lobby.addPlayer(player);
+          return;
+        }
+        // A room code stays valid while its match is live: late friends watch.
+        const activeId = activeRoomMatches.get(code);
+        const activeMatch = activeId ? matches.get(activeId) : null;
+        if (activeMatch) {
+          spectateSocket(socket, activeMatch, player);
+          return;
+        }
+        socket.emit('room_error', { code, message: 'Room not found. Check the code and try again.' });
+      } catch (err) {
+        console.warn('[SERVER] join_room failed:', err && err.message ? err.message : err);
+      }
+    });
+
+    socket.on('leave_room', () => {
+      const lobby = player.lobby;
+      if (!lobby || !lobby.isPrivate) return;
+      const oldCode = lobby.roomCode;
+      matchmaking.leaveQueue(player);
+      if (oldCode && lobby.players.length === 0) roomsByCode.delete(oldCode);
+      socket.emit('lobby_update', getIdleLobbyPayload());
+    });
+
+    socket.on('room_start', () => {
+      const lobby = player.lobby;
+      if (!lobby || !lobby.isPrivate) return;
+      if (lobby.hostId !== player.id) {
+        socket.emit('room_error', { code: lobby.roomCode, message: 'Only the room host can start the match.' });
+        return;
+      }
+      lobby.startRoom();
+    });
+
+    // ── Spectator links ──────────────────────────────────────────────
+    socket.on('spectate', (payload = {}) => {
+      const matchId = String((payload && payload.matchId) || '').trim().slice(0, 64);
+      if (!matchId) return;
+      const match = matches.get(matchId);
+      if (!match) {
+        socket.emit('spectate_error', { message: 'Match not found or already ended.' });
+        return;
+      }
+      spectateSocket(socket, match, player);
+    });
+
+    // ── Rematch with the same rival ──────────────────────────────────
+    socket.on('rematch_request', () => {
+      const entry = player.rematchEntry;
+      if (!entry || rematchEntries.get(entry.id) !== entry || !entry.humans.includes(player)) {
+        socket.emit('rematch_unavailable', { reason: 'Rematch is not available. Press New Match to play again.' });
+        return;
+      }
+      entry.requested.add(player);
+      const connectedHumans = entry.humans.filter((p) => p.socket && p.socket.connected);
+      if (connectedHumans.length > 1 && connectedHumans.every((p) => entry.requested.has(p))) {
+        startRematch(entry);
+        return;
+      }
+      if (connectedHumans.length <= 1) {
+        // Alone (bot rival or the other human left): rematch a fresh bot.
+        startRematch(entry);
+        return;
+      }
+      entry.humans.forEach((p) => {
+        p.socket?.emit('rematch_update', {
+          matchId: entry.id,
+          requestedCount: entry.requested.size,
+          needed: entry.humans.length,
+          youRequested: entry.requested.has(p)
+        });
+      });
+    });
+
     socket.on('get_ranked_profile', async () => {
       try {
         const rtdb = getRtdb();
@@ -570,8 +1033,17 @@ function createServerInstance(port = process.env.PORT || 3001) {
         return;
       }
       if (player.lobby) {
+        const oldLobby = player.lobby;
+        const oldCode = oldLobby.roomCode;
         matchmaking.leaveQueue(player);
+        if (oldLobby.isPrivate && oldCode && oldLobby.players.length === 0) {
+          roomsByCode.delete(oldCode);
+        }
       }
+      // Sitting on the result screen for a rematch counts as still present;
+      // closing the page tells the other player the rival left.
+      leaveRematch(player);
+      matches.forEach((m) => m.spectators?.delete(socket.id));
 
       player.detachSocket();
       if (player.match) {
@@ -612,6 +1084,15 @@ function createServerInstance(port = process.env.PORT || 3001) {
       });
 
       matchmaking.lobbies.clear();
+      roomsByCode.clear();
+      activeRoomMatches.clear();
+      matchRoomCodes.clear();
+
+      rematchEntries.forEach((entry) => {
+        if (entry.timer) clearTimeout(entry.timer);
+        entry.humans.forEach((p) => { if (p.rematchEntry === entry) p.rematchEntry = null; });
+      });
+      rematchEntries.clear();
 
       matches.forEach((match) => {
         match.stop?.();

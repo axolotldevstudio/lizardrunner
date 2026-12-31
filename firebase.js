@@ -151,6 +151,12 @@ window.fbSaveScales = async function(scales) {
 };
 
 // ── Auth state ────────────────────────────────────────────────────
+// Resolves after Firebase has restored (or ruled out) a saved login. The
+// multiplayer client waits for this before connecting so a page refresh can
+// resume a live match as the signed-in account instead of a fresh guest id.
+let resolveAuthReady;
+window.fbAuthReady = new Promise((resolve) => { resolveAuthReady = resolve; });
+
 onAuthStateChanged(auth, async (user) => {
   console.log('[FB] auth state changed', { uid: user?.uid, loggedIn: !!user });
   if (user) {
@@ -208,6 +214,7 @@ onAuthStateChanged(auth, async (user) => {
     window.currentUser = null;
     updateAuthUI(false);
   }
+  resolveAuthReady?.(!!user);
 });
 
 function updateAuthUI(loggedIn) {

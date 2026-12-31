@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
-  <link rel="stylesheet" href="style.css?v=16"/>
+  <link rel="stylesheet" href="style.css?v=17"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -127,6 +127,7 @@
       <div id="daily-panel">
         <div id="daily-info" class="extras-line"></div>
         <div id="mission-info" class="extras-line"></div>
+        <div id="daily-board-info" class="extras-line"></div>
       </div>
 
       <p class="start-seo-line">Free browser game — play solo or online. No download needed.</p>
@@ -161,6 +162,7 @@
         <div id="mp-stats-row">
           <div id="mp-player-count" aria-live="polite">Players: 0 / 2</div>
           <div id="mp-ping" aria-live="polite">Ping: --</div>
+          <div id="mp-online" aria-live="polite">Online: --</div>
           <div id="mp-ranked-profile" aria-live="polite" class="hidden">ELO: -- · Rank: --</div>
         </div>
       </div>
@@ -168,6 +170,33 @@
         <button id="mp-connect-btn" type="button">Connect</button>
         <button id="mp-find-btn" type="button" disabled>Find match</button>
         <button id="mp-cancel-btn" type="button" class="hidden" disabled>Cancel search</button>
+      </div>
+      <div id="mp-room-panel" class="mp-panel hidden">
+        <div class="mp-panel-title">Friend room <span id="mp-room-code">----</span></div>
+        <ul id="mp-room-players"></ul>
+        <div class="mp-row">
+          <button id="mp-room-copy-btn" type="button">Copy invite link</button>
+          <button id="mp-room-start-btn" type="button">Start match</button>
+          <button id="mp-room-leave-btn" type="button">Leave room</button>
+        </div>
+        <p id="mp-room-hint" class="mp-hint"></p>
+      </div>
+      <div id="mp-social-row" class="mp-row">
+        <button id="mp-create-room-btn" type="button">Create friend room</button>
+        <input id="mp-room-code-input" type="text" maxlength="4" placeholder="Room code" autocomplete="off" spellcheck="false"/>
+        <button id="mp-join-room-btn" type="button">Join room</button>
+      </div>
+      <div id="mp-friends-panel" class="mp-panel">
+        <div class="mp-panel-title">Friends <span class="mp-hint">(saved on this device)</span></div>
+        <div class="mp-row">
+          <input id="mp-friend-input" type="text" maxlength="20" placeholder="Player name" autocomplete="off" spellcheck="false"/>
+          <button id="mp-friend-add-btn" type="button">Add</button>
+        </div>
+        <ul id="mp-friends-list"></ul>
+      </div>
+      <div id="mp-history-panel" class="mp-panel">
+        <div class="mp-panel-title">Recent matches</div>
+        <ul id="mp-history-list"></ul>
       </div>
       <details id="mp-log">
         <summary>Match details</summary>
@@ -258,9 +287,12 @@
       <p id="go-details" class="hidden"></p>
       <p id="go-lb-msg" class="hidden"></p>
       <p id="go-daily-msg" class="hidden"></p>
+      <p id="go-daily-board" class="hidden"></p>
       <p id="go-ranked-result" class="hidden"></p>
+      <p id="go-rematch-msg" class="hidden"></p>
 
       <div id="go-buttons">
+        <button id="go-rematch-btn" type="button" class="hidden">Rematch</button>
         <button id="restart-btn" type="button">Play Again</button>
         <button id="go-share-btn" type="button">Share</button>
         <button id="go-store-btn" type="button">Store</button>
@@ -283,6 +315,14 @@
       </div>
       <ol id="lb-list"></ol>
     </div>
+  </div>
+
+  <!-- ── QUICK CHAT (multiplayer) ───────────────────────── -->
+  <div id="mp-chat-bar" class="hidden" role="group" aria-label="Quick chat">
+    <button type="button" class="mp-chat-btn" data-index="0">GG</button>
+    <button type="button" class="mp-chat-btn" data-index="1">Nice!</button>
+    <button type="button" class="mp-chat-btn" data-index="2">Oops!</button>
+    <button type="button" class="mp-chat-btn" data-index="3">Good luck!</button>
   </div>
 
   <!-- ── MOBILE TOUCH CONTROLS (landscape) ─────────────── -->
@@ -314,20 +354,20 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-<script src="serverConfig.js?v=16"></script>
-<script src="config.js?v=16"></script>
-<script src="serverManager.js?v=16"></script>
-<script src="socketOptions.js?v=16"></script>
-<script src="multiplayerRender.js?v=16"></script>
-<script src="store.js?v=16"></script>
-<script type="module" src="firebase.js?v=16"></script>
-<script src="leaderboard.js?v=16"></script>
-<script src="multiplayer.js?v=16"></script>
-<script src="audio.js?v=16"></script>
-<script src="monitor.js?v=16"></script>
-<script src="authMessages.js?v=16"></script>
-<script src="rewards.js?v=16"></script>
-<script src="game.js?v=16"></script>
+<script src="serverConfig.js?v=17"></script>
+<script src="config.js?v=17"></script>
+<script src="serverManager.js?v=17"></script>
+<script src="socketOptions.js?v=17"></script>
+<script src="multiplayerRender.js?v=17"></script>
+<script src="store.js?v=17"></script>
+<script type="module" src="firebase.js?v=17"></script>
+<script src="leaderboard.js?v=17"></script>
+<script src="multiplayer.js?v=17"></script>
+<script src="audio.js?v=17"></script>
+<script src="monitor.js?v=17"></script>
+<script src="authMessages.js?v=17"></script>
+<script src="rewards.js?v=17"></script>
+<script src="game.js?v=17"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">

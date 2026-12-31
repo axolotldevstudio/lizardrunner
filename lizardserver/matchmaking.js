@@ -14,6 +14,7 @@ class Matchmaking {
     // already counting down must not swallow new players (they would never match).
     const openLobbies = Array.from(this.lobbies.values()).filter((lobby) =>
       lobby &&
+      !lobby.isPrivate &&
       lobby.mode === mode &&
       lobby.status === 'waiting' &&
       lobby.players.length < MAX_LOBBY_PLAYERS
@@ -41,7 +42,8 @@ class Matchmaking {
   }
 
   getQueueSnapshot() {
-    const lobbies = Array.from(this.lobbies.values()).filter(Boolean);
+    // Private friend rooms are not part of the public queue counts.
+    const lobbies = Array.from(this.lobbies.values()).filter((lobby) => lobby && !lobby.isPrivate);
     const byMode = lobbies.reduce((acc, lobby) => {
       if (!acc[lobby.mode]) acc[lobby.mode] = 0;
       // Bots do not count as real players waiting in the queue.

@@ -6,12 +6,18 @@ function makeLobbyId() {
 }
 
 class Lobby {
-  constructor(io, onReady, mode = 'casual') {
+  constructor(io, onReady, mode = 'casual', options = {}) {
     this.io = io;
     this.id = makeLobbyId();
     this.players = [];
     this.status = 'waiting';
     this.mode = mode;
+    // Private friend rooms: up to maxPlayers humans, no automatic bot fill,
+    // a host who starts the match, and a short room code to share.
+    this.isPrivate = Boolean(options.isPrivate);
+    this.maxPlayers = Number(options.maxPlayers) || MAX_LOBBY_PLAYERS;
+    this.hostId = options.hostId || null;
+    this.roomCode = options.roomCode || null;
     const countdownMs = process.env.NODE_ENV === 'test' ? 1000 : LOBBY_COUNTDOWN_MS;
     this.countdown = countdownMs;
     this.countdownStart = null;
@@ -38,6 +44,7 @@ class Lobby {
   // Casual only: if one human waits alone, add bots after a short delay so a
   // match can start instead of waiting for another person who may never come.
   scheduleBotFill() {
+    if (this.isPrivate) return;
     if (this.mode !== 'casual' || this.botFillTimer) return;
     if (this.status !== 'waiting' || this.humanCount() === 0) return;
     if (this.players.length >= MIN_PLAYERS_TO_START) return;
@@ -62,15 +69,20 @@ class Lobby {
 
   addPlayer(player) {
     if (this.players.includes(player)) return;
-    if (this.players.length >= MAX_LOBBY_PLAYERS) return;
+    if (this.players.length >= this.maxPlayers) return;
     this.players.push(player);
     player.lobby = this;
     this.broadcastUpdate();
-    console.log(`[LOBBY] player ${player.id} joined lobby ${this.id} (${this.players.length}/${MAX_LOBBY_PLAYERS})`);
+    console.log(`[LOBBY] player ${player.id} joined lobby ${this.id} (${this.players.length}/${this.maxPlayers})`);
     if (this.mode === 'ranked') {
       // Ranked lobbies only start when the Elo spread allows it (and widen
       // the allowed spread the longer the players wait).
       this.evaluateRankedPairing();
+    } else if (this.isPrivate) {
+      // Friend rooms start when the room is full or when the host presses Start.
+      if (this.players.length >= this.maxPlayers) {
+        this.startCountdown();
+      }
     } else {
       if (this.players.length >= MIN_PLAYERS_TO_START) {
         this.cancelBotFill(); // a real opponent arrived first
@@ -80,10 +92,35 @@ class Lobby {
     }
   }
 
+  // Host-only start for private rooms. A lone host gets one bot so the room
+  // can start at once; with 2 or more humans the match starts as they are.
+  startRoom() {
+    if (!this.isPrivate || this.status === 'started') return;
+    if (this.countdownTimer) {
+      clearTimeout(this.countdownTimer);
+      this.countdownTimer = null;
+    }
+    this.status = 'waiting';
+    this.cancelBotFill();
+    if (this.humanCount() === 0) return;
+    while (this.players.length < MIN_PLAYERS_TO_START) {
+      const bot = Bot.create();
+      this.players.push(bot);
+      bot.lobby = this;
+    }
+    this.broadcastUpdate();
+    this.startImmediately();
+  }
+
   removePlayer(player) {
     this.players = this.players.filter((p) => p !== player);
     if (player.lobby === this) {
       player.lobby = null;
+    }
+    // A leaving host hands the room to the next human player.
+    if (this.isPrivate && this.hostId === player.id) {
+      const nextHost = this.players.find((p) => !p.isBot);
+      this.hostId = nextHost ? nextHost.id : null;
     }
     // If the last human leaves, drop any bots and stop all timers. A bot-only
     // lobby must never linger or start a match on its own.
@@ -92,7 +129,10 @@ class Lobby {
       this.players.forEach((p) => { if (p.isBot) p.lobby = null; });
       this.players = this.players.filter((p) => !p.isBot);
     }
-    if (this.players.length < MIN_PLAYERS_TO_START) {
+    const belowStart = this.isPrivate
+      ? this.players.length < this.maxPlayers
+      : this.players.length < MIN_PLAYERS_TO_START;
+    if (belowStart) {
       this.cancelCountdown();
       this.stopRankedTimer();
     }
@@ -148,7 +188,7 @@ class Lobby {
   evaluateStart() {
     if (this.humanCount() === 0) return;
     // If we have the maximum allowed players, start countdown immediately
-    if (this.players.length >= MAX_LOBBY_PLAYERS) {
+    if (this.players.length >= this.maxPlayers) {
       return this.startCountdown();
     }
 
@@ -219,16 +259,28 @@ class Lobby {
     this.onReady(this, players);
   }
 
-  broadcastUpdate() {
+  // One payload shape for every lobby_update (public queue and friend rooms).
+  getUpdatePayload() {
     const remaining = this.countdownStart ? Math.max(0, this.countdown - (Date.now() - this.countdownStart)) : 0;
-    const payload = {
+    return {
       lobbyId: this.id,
       status: this.status,
-      players: this.players.map((player) => ({ id: player.id })),
+      players: this.players.map((player) => ({
+        id: player.id,
+        username: player.displayName || (player.isBot ? 'Bot' : 'Player'),
+        isBot: Boolean(player.isBot)
+      })),
       count: this.players.length,
-      maxPlayers: MAX_LOBBY_PLAYERS,
-      countdownMs: remaining
+      maxPlayers: this.maxPlayers,
+      countdownMs: remaining,
+      isPrivate: this.isPrivate,
+      roomCode: this.roomCode,
+      hostId: this.hostId
     };
+  }
+
+  broadcastUpdate() {
+    const payload = this.getUpdatePayload();
     this.players.forEach((player) => {
       player.socket?.emit('lobby_update', payload);
     });

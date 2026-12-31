@@ -68,6 +68,8 @@ class Match {
     this.mapSeed = Math.floor(Math.random() * 1e9);
     this.onFinished = onFinished;
     this.finished = false;
+    // Sockets watching this match without playing (spectator links).
+    this.spectators = new Set();
 
     // ── Frenzy overtime (starts when the normal match clock hits zero) ──
     this.frenzy = false;
@@ -93,14 +95,10 @@ class Match {
     });
   }
 
-  start() {
-    this.state = 'running';
-    const startedAt = Date.now();
-    this.startedAt = startedAt;
-    this.players.forEach((player) => {
-      player.matchStartTime = startedAt;
-    });
-    const payload = {
+  // Payload sent on match start, on reconnect (match_resume) and to
+  // spectators (spectate_start). myPlayerId is null for spectators.
+  getStartPayload(myPlayerId = null, extra = {}) {
+    return {
       matchId: this.id,
       state: this.state,
       startedAt: this.startedAt,
@@ -108,15 +106,23 @@ class Match {
       mapSeed: this.mapSeed,
       durationMs: MATCH_MAX_DURATION_MS,
       frenzyDurationMs: FRENZY_MAX_DURATION_MS,
-      players: this.players.map((player) => player.getPublicState())
+      players: this.players.map((player) => player.getPublicState()),
+      myPlayerId,
+      ...extra
     };
+  }
+
+  start() {
+    this.state = 'running';
+    const startedAt = Date.now();
+    this.startedAt = startedAt;
+    this.players.forEach((player) => {
+      player.matchStartTime = startedAt;
+    });
     this.players.forEach((player) => {
       if (player.socket) {
         player.socket.join(this.id);
-        player.socket.emit('match_start', {
-          ...payload,
-          myPlayerId: player.id
-        });
+        player.socket.emit('match_start', this.getStartPayload(player.id));
       }
     });
     this.interval = setInterval(() => this.tick(), TICK_MS);
@@ -182,8 +188,8 @@ class Match {
     }));
   }
 
-  sendStateToPlayer(player) {
-    player.socket?.emit('state', {
+  buildState() {
+    return {
       frame: this.frame,
       ...this.getClockState(),
       players: this.players.reduce((acc, p) => {
@@ -206,7 +212,15 @@ class Match {
       }, {}),
       obstacles: this.getPublicObstacles(),
       zones: this.getPublicZones()
-    });
+    };
+  }
+
+  sendStateToPlayer(player) {
+    player.socket?.emit('state', this.buildState());
+  }
+
+  sendStateToSocket(socket) {
+    socket?.emit('state', this.buildState());
   }
 
   handleInput(firebaseUid, input) {
@@ -509,31 +523,7 @@ class Match {
   }
 
   broadcastState() {
-    const state = {
-      frame: this.frame,
-      ...this.getClockState(),
-      players: this.players.reduce((acc, player) => {
-        acc[player.id] = {
-          id: player.id,
-          lane: player.lane,
-          alive: player.alive,
-          temp: Number(player.temp.toFixed(1)),
-          score: Number(player.score.toFixed(1)),
-          inBurrow: player.inBurrow,
-          jumpTimer: player.jumpTimer || 0,
-          jumpActive: player.jumpActive || 0,
-          shieldHits: player.shieldHits || 0,
-          energy: Number(player.energy.toFixed(1)),
-          sprinting: !!player.sprinting,
-          pushCooldown: player.pushCooldown || 0,
-          username: player.displayName || `Player_${String(player.id).slice(0,6)}`
-        };
-        return acc;
-      }, {}),
-      obstacles: this.getPublicObstacles(),
-      zones: this.getPublicZones()
-    };
-    this.broadcast('state', state);
+    this.broadcast('state', this.buildState());
   }
 
   checkGameEnd() {
@@ -628,6 +618,16 @@ class Match {
         console.error('[GAME] Failed to apply ranked ELO result:', err);
       }
     }
+
+    // Spectators only watched this match; release their sockets when it ends.
+    this.spectators.forEach((socketId) => {
+      const sock = this.io?.sockets?.sockets?.get?.(socketId);
+      if (sock) {
+        sock.leave?.(this.id);
+        sock.emit('spectate_end', { matchId: this.id });
+      }
+    });
+    this.spectators.clear();
 
     this.players.forEach((player) => {
       player.match = null;
