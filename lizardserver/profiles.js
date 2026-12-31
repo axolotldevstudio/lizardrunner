@@ -8,6 +8,7 @@
 
 const crypto = require('crypto');
 const { getRankForElo } = require('./elo');
+const { resolvePublicUsername, fallbackUsername } = require('./names');
 
 const GUEST_ID_RE = /^g_[a-z0-9]{8,24}$/;
 const PROFILE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -181,13 +182,41 @@ function createProfileService({ getRtdb, getOnlinePlayers }) {
     const entries = [];
     const rtdb = getRtdb();
     if (rtdb) {
+      // Old accounts can miss `users/{uid}/username`. Pick up their public
+      // name from the leaderboard or the username index instead.
+      const fallbackNames = {};
+      try {
+        const legacyBoard = snapshotValue(await rtdb.ref('leaderboard').once('value'));
+        if (legacyBoard && typeof legacyBoard === 'object') {
+          Object.keys(legacyBoard).forEach((uid) => {
+            const entry = legacyBoard[uid] || {};
+            const name = sanitizeProfileName(entry.username || entry.displayName);
+            if (name && !fallbackNames[uid]) fallbackNames[uid] = name;
+          });
+        }
+      } catch (err) {
+        // Optional fallback only.
+      }
+      try {
+        const index = snapshotValue(await rtdb.ref('usernames').once('value'));
+        if (index && typeof index === 'object') {
+          Object.keys(index).forEach((nameKey) => {
+            const uid = index[nameKey];
+            if (typeof uid !== 'string' || fallbackNames[uid]) return;
+            const name = sanitizeProfileName(nameKey);
+            if (name) fallbackNames[uid] = name;
+          });
+        }
+      } catch (err) {
+        // Optional fallback only.
+      }
       try {
         const users = snapshotValue(await rtdb.ref('users').once('value'));
         if (users && typeof users === 'object') {
           Object.keys(users).forEach((uid) => {
             if (!isValidProfileId(uid)) return;
             const user = users[uid] || {};
-            const name = sanitizeProfileName(user.username || user.displayName);
+            const name = sanitizeProfileName(user.username || user.displayName) || fallbackNames[uid];
             if (name) entries.push({ id: uid, name, kind: 'account', online: false });
           });
         }
@@ -319,11 +348,13 @@ function createProfileService({ getRtdb, getOnlinePlayers }) {
         stats = null;
       }
     }
-    const name = sanitizeProfileName(user && user.username)
+    if (!user && !stats && !onlineEntry) return null;
+    let name = sanitizeProfileName(user && user.username)
       || sanitizeProfileName(stats && stats.username)
-      || sanitizeProfileName(onlineEntry && onlineEntry.name)
-      || (onlineEntry ? 'Player' : null);
-    if (!name) return null;
+      || sanitizeProfileName(onlineEntry && onlineEntry.name);
+    if (!name) {
+      name = sanitizeProfileName(await resolvePublicUsername(id)) || fallbackUsername(id);
+    }
 
     const elo = Math.max(100, Math.floor(Number(user && user.elo) || 1000));
     const rankedWins = toCount(user && user.rankedWins);

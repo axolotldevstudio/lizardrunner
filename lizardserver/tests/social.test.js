@@ -692,6 +692,46 @@ describe('social multiplayer', () => {
     await sleep(150);
   });
 
+  test('leaderboard and profiles show real names for old accounts', async () => {
+    const rtdb = getRtdb();
+    // Old ranked account: no username in users/{uid}, name only on its old
+    // single-player leaderboard entry.
+    await rtdb.ref('users/lb-legacy').set({ elo: 1100, rankedGames: 2, rankedWins: 2, rankedLosses: 0, lastRankedResultAt: 3 });
+    await rtdb.ref('leaderboard/lb-legacy').set({ username: 'Legacy.Star', score: 321, uid: 'lb-legacy' });
+    // Another account name lives only in the username index.
+    await rtdb.ref('usernames/indexchamp').set('lb-indexed');
+    await rtdb.ref('users/lb-indexed').set({ elo: 1200, rankedGames: 3, rankedWins: 3, rankedLosses: 0, lastRankedResultAt: 2 });
+    await rtdb.ref('users/lb-named').set({ username: 'NamedAce', elo: 1050, rankedGames: 1, rankedWins: 1, rankedLosses: 0, lastRankedResultAt: 1 });
+    // A leftover account with no name anywhere must not fill a board row with a
+    // generated Player_xxxxxx placeholder.
+    await rtdb.ref('users/lb-ghost').set({ elo: 1300, rankedGames: 5, rankedWins: 5, rankedLosses: 0, lastRankedResultAt: 4 });
+
+    const res = await fetch(`http://localhost:${port}/leaderboard/multiplayer?limit=10`);
+    expect(res.status).toBe(200);
+    const rows = await res.json();
+    expect(rows.find((r) => r.uid === 'lb-named')).toMatchObject({ username: 'NamedAce', elo: 1050 });
+    expect(rows.find((r) => r.uid === 'lb-legacy')).toMatchObject({ username: 'Legacy.Star', elo: 1100 });
+    expect(rows.find((r) => r.uid === 'lb-indexed')).toMatchObject({ username: 'indexchamp', elo: 1200 });
+    expect(rows.some((r) => r.uid === 'lb-ghost')).toBe(false);
+    expect(rows.every((r) => !('needsName' in r))).toBe(true);
+    expect(rows.every((r, i, arr) => i === 0 || arr[i - 1].elo >= r.elo)).toBe(true);
+
+    // The same old account opens with its real name and can be found by it.
+    const viewer = await connectGuest(port, 'NameViewer');
+    const lookup = waitFor(viewer.client, 'player_profile');
+    viewer.client.emit('get_profile', { profileId: 'lb-legacy' });
+    const profile = (await lookup).profile;
+    expect(profile).toMatchObject({ id: 'lb-legacy', name: 'Legacy.Star', kind: 'account' });
+
+    const search = waitFor(viewer.client, 'player_search_results');
+    viewer.client.emit('search_players', { query: 'legacy' });
+    const found = await search;
+    expect(found.results).toContainEqual(expect.objectContaining({ id: 'lb-legacy', name: 'Legacy.Star', kind: 'account' }));
+
+    viewer.client.close();
+    await sleep(120);
+  });
+
   test('daily board keeps each player best score and lists the top rows', async () => {
     const base = `http://localhost:${port}`;
     const post = (body) => fetch(`${base}/daily/score`, {

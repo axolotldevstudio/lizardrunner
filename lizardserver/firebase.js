@@ -44,10 +44,23 @@ function createTestRtdb() {
     }
   };
 
-  const createSnapshot = (value) => ({
-    val: () => (value === undefined ? null : value),
-    exists: () => value !== undefined && value !== null,
-  });
+  const createSnapshot = (value) => {
+    const snapshot = {
+      val: () => (value === undefined ? null : value),
+      exists: () => value !== undefined && value !== null,
+      // Same contract as the real SDK: visit child keys, stop on true.
+      forEach: (action) => {
+        if (!value || typeof value !== 'object' || typeof action !== 'function') return false;
+        for (const key of Object.keys(value)) {
+          const child = createSnapshot(value[key]);
+          child.key = key;
+          if (action(child) === true) return true;
+        }
+        return false;
+      },
+    };
+    return snapshot;
+  };
 
   return {
     ref(path) {

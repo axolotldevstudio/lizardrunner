@@ -3,6 +3,17 @@
 const firebase = require('./firebase');
 const { getRankForElo } = require('./elo');
 const { isGuestProfileId, recordGuestMatch } = require('./profiles');
+const { sanitizeUsername, fallbackUsername, resolvePublicUsername } = require('./names');
+
+// Public name for an account uid, with fallbacks for older records.
+async function resolveUsername(uid) {
+  try {
+    return await resolvePublicUsername(uid);
+  } catch (err) {
+    console.warn('[STATS] Failed to resolve username for uid', uid, err.message);
+    return null;
+  }
+}
 
 /**
  * Submit match results to Firebase
@@ -11,31 +22,6 @@ const { isGuestProfileId, recordGuestMatch } = require('./profiles');
  * @param {Array} players - Player objects from match
  * @param {Array} winnerIds - IDs of winning players
  */
-function sanitizeUsername(value) {
-  if (!value || typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.includes('@')) return null;
-  const cleaned = trimmed
-    .replace(/[^A-Za-z0-9_. -]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 20)
-    .trim();
-  return cleaned || null;
-}
-
-async function resolveUsername(uid) {
-  const rtdb = firebase.getRtdb();
-  if (!rtdb) return null;
-  try {
-    const snapshot = await rtdb.ref(`users/${uid}/username`).once('value');
-    return snapshot.exists() ? sanitizeUsername(snapshot.val()) : null;
-  } catch (err) {
-    console.warn('[STATS] Failed to resolve username for uid', uid, err.message);
-    return null;
-  }
-}
-
 async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.now()) {
   const rtdb = firebase.getRtdb();
   if (!rtdb) {
@@ -90,7 +76,7 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
       const placement = snap.placement;
       const isWinner = winnerIds.includes(player.id);
       const kills = snap.kills;
-      const username = await resolveUsername(player.firebaseUid) || `Player_${player.firebaseUid.slice(0, 6)}`;
+      const username = await resolveUsername(player.firebaseUid) || fallbackUsername(player.firebaseUid);
 
       const statsEntry = {
         matchId,
@@ -221,9 +207,11 @@ async function fetchMultiplayerLeaderboard(limit = 10) {
       if (!rankedGames) return;
 
       const elo = Number(profile.elo || 1000);
+      const savedName = sanitizeUsername(profile.username);
       players.push({
         uid,
-        username: sanitizeUsername(profile.username) || `Player_${uid.slice(0, 6)}`,
+        username: savedName || fallbackUsername(uid),
+        needsName: !savedName,
         elo,
         rank: getRankForElo(elo),
         rankedWins: Number(profile.rankedWins || 0),
@@ -239,7 +227,24 @@ async function fetchMultiplayerLeaderboard(limit = 10) {
       return (b.lastMatch || 0) - (a.lastMatch || 0);
     });
 
-    return players.slice(0, limit);
+    // Resolve names for ranked players whose account record has no username,
+    // then drop rows whose name cannot be found anywhere (old deleted test
+    // accounts). Check at most the top 50 so one request cannot fan out.
+    await Promise.all(players.slice(0, 50).map(async (row) => {
+      if (!row.needsName) return;
+      const resolved = await resolvePublicUsername(row.uid);
+      if (resolved) {
+        row.username = resolved;
+        row.needsName = false;
+      }
+    }));
+    return players
+      .filter((row) => !row.needsName)
+      .slice(0, limit)
+      .map((row) => {
+        const { needsName, ...clean } = row;
+        return clean;
+      });
   } catch (err) {
     console.error('[STATS] Error fetching multiplayer leaderboard:', err);
     return [];
@@ -251,5 +256,6 @@ module.exports = {
   updatePlayerStats,
   calculatePlacements,
   fetchMultiplayerLeaderboard,
+  resolveUsername,
   sanitizeUsername
 };

@@ -23,6 +23,9 @@ const mpFriendInput = document.getElementById('mp-friend-input');
 const mpFriendAddBtn = document.getElementById('mp-friend-add-btn');
 const mpFriendSearchBtn = document.getElementById('mp-friend-search-btn');
 const mpMyProfileBtn = document.getElementById('mp-my-profile-btn');
+const startProfileBtn = document.getElementById('start-profile-btn');
+const startProfileNameEl = document.getElementById('start-profile-name');
+const startProfileSubEl = document.getElementById('start-profile-sub');
 const mpSearchResults = document.getElementById('mp-search-results');
 const mpFriendsList = document.getElementById('mp-friends-list');
 const mpHistoryList = document.getElementById('mp-history-list');
@@ -82,6 +85,31 @@ function getGuestName() {
   } catch (e) {
     return '';
   }
+}
+
+// Main-screen profile card: shows the real name (account username or guest
+// name) and opens the player's own profile.
+function refreshStartProfile() {
+  if (!startProfileNameEl) return;
+  const user = window.currentUser;
+  if (user && user.username) {
+    startProfileNameEl.textContent = user.username;
+    if (startProfileSubEl) startProfileSubEl.textContent = 'Account · View profile';
+    if (startProfileBtn) startProfileBtn.title = `View ${user.username}'s profile`;
+    return;
+  }
+  // Wait for Firebase to restore a saved login before showing a guest name.
+  const authPending = typeof window.fbAuthReady !== 'undefined' && !window.fbAuthSettled;
+  if (authPending) {
+    startProfileNameEl.textContent = 'Loading profile...';
+    if (startProfileSubEl) startProfileSubEl.textContent = 'Checking your name';
+    if (startProfileBtn) startProfileBtn.title = 'Loading your profile';
+    return;
+  }
+  const guestName = getGuestName() || 'Guest';
+  startProfileNameEl.textContent = guestName;
+  if (startProfileSubEl) startProfileSubEl.textContent = 'Guest · View profile';
+  if (startProfileBtn) startProfileBtn.title = `View ${guestName}'s profile`;
 }
 
 // Stable profile id for guests, saved in the browser so other players can open
@@ -1516,6 +1544,17 @@ profileFriendBtn?.addEventListener('click', () => {
   if (currentProfile) renderProfile(currentProfile);
 });
 mpMyProfileBtn?.addEventListener('click', openMyProfile);
+startProfileBtn?.addEventListener('click', openMyProfile);
+window.refreshStartProfile = refreshStartProfile;
+// Firebase loads after this script and restores a login asynchronously. Refresh
+// once it has run (or right away when Firebase is not part of the build).
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+  if (document.readyState === 'loading' && typeof document.addEventListener === 'function') {
+    document.addEventListener('DOMContentLoaded', refreshStartProfile);
+  } else if (typeof setTimeout === 'function') {
+    setTimeout(refreshStartProfile, 0);
+  }
+}
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeProfileModal();

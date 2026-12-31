@@ -19,6 +19,7 @@ const {
 const { fetchMultiplayerLeaderboard } = require('./stats');
 const { applyRankedMatchResult } = require('./elo');
 const { createProfileService, isGuestProfileId, makeGuestProfileId } = require('./profiles');
+const { resolvePublicUsername, fallbackUsername } = require('./names');
 const os = require('os');
 const crypto = require('crypto');
 
@@ -259,6 +260,14 @@ function createServerInstance(port = process.env.PORT || 3001) {
       console.warn('Failed to fetch username from RTDB:', err && err.message ? err.message : String(err));
     }
 
+    if (!displayName) {
+      try {
+        displayName = normalizePublicUsername(await resolvePublicUsername(firebaseUid)) || null;
+      } catch (err) {
+        // Older accounts can be missing a username; next fallbacks handle it.
+      }
+    }
+
     if (!displayName && adminClient && adminClient.auth) {
       try {
         const userRecord = await adminClient.auth().getUser(firebaseUid);
@@ -274,7 +283,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
       displayName = normalizePublicUsername(auth.guestName) || null;
     }
 
-    if (!displayName) displayName = 'Player';
+    if (!displayName) displayName = isGuest ? 'Player' : fallbackUsername(firebaseUid);
 
     let player = playersByFirebaseUid.get(firebaseUid);
     if (!player) {
@@ -606,15 +615,22 @@ function createServerInstance(port = process.env.PORT || 3001) {
         return res.json([]);
       }
 
-      const rows = Object.values(snap.val())
-        .map((entry) => ({
-          username: normalizePublicUsername(entry.username) || normalizePublicUsername(entry.displayName) || 'Player',
-          score: Number(entry.score) || 0,
-          uid: entry.uid || null,
-          updatedAt: entry.updatedAt || null,
+      const rows = Object.entries(snap.val() || {})
+        .map(([uid, entry]) => ({
+          username: normalizePublicUsername(entry && entry.username) || normalizePublicUsername(entry && entry.displayName) || null,
+          score: Number(entry && entry.score) || 0,
+          uid: (entry && entry.uid) || uid,
+          updatedAt: (entry && entry.updatedAt) || null,
         }))
+        .filter((row) => row.score > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, limit);
+
+      for (const row of rows) {
+        if (row.username) continue;
+        row.username = (row.uid && normalizePublicUsername(await resolvePublicUsername(row.uid)))
+          || (row.uid ? fallbackUsername(row.uid) : 'Player');
+      }
 
       res.json(rows);
     } catch (err) {
@@ -651,7 +667,10 @@ function createServerInstance(port = process.env.PORT || 3001) {
       }
 
       const userSnap = await rtdb.ref(`users/${verifiedUid}/username`).once('value');
-      const usernameValue = normalizePublicUsername(userSnap.val()) || normalizePublicUsername(decoded.name) || 'Player';
+      const usernameValue = normalizePublicUsername(userSnap.val())
+        || normalizePublicUsername(decoded.name)
+        || normalizePublicUsername(await resolvePublicUsername(verifiedUid))
+        || 'Player';
       const leaderboardRef = rtdb.ref(`leaderboard/${verifiedUid}`);
       const existingSnap = await leaderboardRef.once('value');
       const existing = existingSnap.val() || {};

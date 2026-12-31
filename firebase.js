@@ -65,6 +65,31 @@ function normalizePublicUsername(value) {
   return trimmed;
 }
 
+// Public usernames allow letters, numbers, _ and - only (same rule as signup).
+function cleanUsername(value) {
+  if (!value || typeof value !== 'string') return null;
+  const cleaned = value.trim().replace(/[^A-Za-z0-9_\-]/g, '').slice(0, 20);
+  return cleaned.length >= 2 ? cleaned : null;
+}
+
+// Public name for the signed-in account. Read-only: older accounts can have
+// no users/{uid}/username, so fall back to their Auth display name or their
+// old single-player leaderboard entry. Never uses the email address.
+async function resolveAccountUsername(user, data) {
+  const stored = cleanUsername(data && data.username);
+  if (stored) return stored;
+  const display = cleanUsername(user && user.displayName);
+  if (display) return display;
+  try {
+    const legacy = await get(ref(db, `leaderboard/${user.uid}`));
+    const entry = legacy.val() || {};
+    const legacyName = cleanUsername(entry.username || entry.displayName);
+    if (legacyName) return legacyName;
+  } catch (e) {}
+  const short = String((user && user.uid) || '').slice(0, 6);
+  return short ? `Player_${short}` : 'Player';
+}
+
 async function publishSinglePlayerLeaderboardEntry(score) {
   if (!window.currentUser || !Number.isFinite(Number(score)) || Number(score) <= 0) {
     return null;
@@ -155,21 +180,38 @@ window.fbSaveScales = async function(scales) {
 // multiplayer client waits for this before connecting so a page refresh can
 // resume a live match as the signed-in account instead of a fresh guest id.
 let resolveAuthReady;
+// True while fbRegister is saving a new account.
+let signingUp = false;
+// False until the first auth state answer arrives (used for the home card).
+window.fbAuthSettled = false;
 window.fbAuthReady = new Promise((resolve) => { resolveAuthReady = resolve; });
 
 onAuthStateChanged(auth, async (user) => {
   console.log('[FB] auth state changed', { uid: user?.uid, loggedIn: !!user });
   if (user) {
     const snap = await get(ref(db, `users/${user.uid}`));
-    const data = snap.val() || {};
+    let data = snap.val() || {};
+    // A brand-new signup may still be saving its record. Wait for it so the
+    // name is the chosen username, not a placeholder.
+    if (!cleanUsername(data.username) && signingUp) {
+      for (let i = 0; i < 20 && signingUp; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      try {
+        const fresh = await get(ref(db, `users/${user.uid}/username`));
+        const freshName = cleanUsername(fresh.val());
+        if (freshName) data = { ...data, username: freshName };
+      } catch (e) {}
+    }
 
     const serverOwned = ownedObjectToSet(data.owned || { classic: true, none: true });
     const serverEquipped = data.equipped || { skin: 'classic', trail: 'none', hat: 'none', powerup: 'none' };
+    const username = await resolveAccountUsername(user, data);
 
     window.currentUser = {
       uid:       user.uid,
       email:     user.email,
-      username:  data.username || normalizePublicUsername(user.displayName) || 'Player',
+      username,
       joinedAt:  data.joinedAt,
       bestScore: data.bestScore || 0,
     };
@@ -214,6 +256,8 @@ onAuthStateChanged(auth, async (user) => {
     window.currentUser = null;
     updateAuthUI(false);
   }
+  window.fbAuthSettled = true;
+  try { window.refreshStartProfile?.(); } catch (e) {}
   resolveAuthReady?.(!!user);
 });
 
@@ -243,47 +287,54 @@ window.fbRegister = async function(email, password, username) {
   const taken = await get(ref(db, `usernames/${clean.toLowerCase()}`));
   if (taken.exists()) throw new Error('Username already taken — pick another');
 
-  const cred = await createUserWithEmailAndPassword(auth, email, password);
-  const user = cred.user;
-  const uid  = user.uid;
+  signingUp = true;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, email, password);
+    const user = cred.user;
+    const uid  = user.uid;
 
-  await updateProfile(user, {
-    displayName: clean,
-  });
+    await updateProfile(user, {
+      displayName: clean,
+    });
 
-  await set(ref(db, `users/${uid}`), {
-    username:  clean,
-    email,
-    joinedAt:  Date.now(),
-    bestScore: 0,
-    scales:    0,
-    owned:     { classic: true, none: true },
-    equipped:  { skin: 'classic', trail: 'none', hat: 'none', powerup: 'none' },
-    timezone:  Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown',
-  });
-  // Claim the username with a transaction so two people cannot take the same
-  // name at the same time. The database rules also reject taking a name that
-  // belongs to another account.
-  const claim = await runTransaction(ref(db, `usernames/${clean.toLowerCase()}`), (current) => {
-    if (current === null) return uid;
-    return undefined; // abort: already taken
-  });
-  if (!claim.committed) {
-    throw new Error('Username already taken — pick another');
-  }
-  console.log('[FB] fbRegister success', { uid, username: clean });
-  window.fbTrack?.('sign_up', { method: 'email' });
+    await set(ref(db, `users/${uid}`), {
+      username:  clean,
+      email,
+      joinedAt:  Date.now(),
+      bestScore: 0,
+      scales:    0,
+      owned:     { classic: true, none: true },
+      equipped:  { skin: 'classic', trail: 'none', hat: 'none', powerup: 'none' },
+      timezone:  Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown',
+    });
+    // Claim the username with a transaction so two people cannot take the same
+    // name at the same time. The database rules also reject taking a name that
+    // belongs to another account.
+    const claim = await runTransaction(ref(db, `usernames/${clean.toLowerCase()}`), (current) => {
+      if (current === null) return uid;
+      return undefined; // abort: already taken
+    });
+    if (!claim.committed) {
+      // Another auth event may have claimed this name for the same account.
+      let owned = false;
+      try {
+        const check = await get(ref(db, `usernames/${clean.toLowerCase()}`));
+        owned = Boolean(check.exists() && check.val() === uid);
+      } catch (e) {}
+      if (!owned) throw new Error('Username already taken — pick another');
+    }
+    console.log('[FB] fbRegister success', { uid, username: clean });
+    window.fbTrack?.('sign_up', { method: 'email' });
 
-  // FIX: createUserWithEmailAndPassword can trigger onAuthStateChanged
-  // immediately — before updateProfile()/set() above have finished writing
-  // displayName and the DB username record. That earlier listener run falls
-  // back to the 'Player' placeholder and nothing re-runs it afterward, so
-  // the UI can get stuck showing "Player" even though registration
-  // succeeded. Patch currentUser + the DOM directly here so the real
-  // username shows immediately regardless of that race.
-  if (window.currentUser && window.currentUser.uid === uid) {
-    window.currentUser.username = clean;
-    document.querySelectorAll('.auth-username').forEach(el => el.textContent = clean);
+    // The auth listener can run before the database record is saved. Patch the
+    // name here so the home screen shows the chosen username at once.
+    if (window.currentUser && window.currentUser.uid === uid) {
+      window.currentUser.username = clean;
+      updateAuthUI(true);
+    }
+    try { window.refreshStartProfile?.(); } catch (e) {}
+  } finally {
+    signingUp = false;
   }
 };
 
@@ -392,16 +443,43 @@ window.fbSubmitScore = async function(score) {
 
 // ── Fetch leaderboard ─────────────────────────────────────────────
 window.fbFetchTopScores = async function(limit = 10) {
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 10, 20));
+  const cleanRows = (list) => (Array.isArray(list) ? list : [])
+    .map((e) => ({
+      username: normalizePublicUsername(e && e.username) || 'Player',
+      score: Number(e && e.score) || 0,
+      uid: e && e.uid ? String(e.uid) : '',
+    }))
+    .filter((row) => row.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, safeLimit);
+
+  // The game server also resolves names for old rows. Fall back to a direct
+  // database read if the game server is unreachable.
   try {
-    const q    = query(ref(db, 'leaderboard'), orderByChild('score'), limitToLast(limit));
+    const backendUrl = getBackendBaseUrl();
+    const res = await fetch(`${backendUrl.replace(/\/$/, '')}/leaderboard/singleplayer?limit=${safeLimit}`, {
+      method: 'GET',
+      mode: 'cors',
+    });
+    if (res.ok) {
+      const rows = cleanRows(await res.json());
+      if (rows.length) return rows;
+    }
+  } catch (err) {
+    console.warn('[FB] Server single-player leaderboard failed, using database:', err);
+  }
+
+  try {
+    const q = query(ref(db, 'leaderboard'), orderByChild('score'), limitToLast(safeLimit));
     const snap = await get(q);
     if (!snap.exists()) return [];
-    return Object.values(snap.val())
-      .map(e => ({
-        username: e.username || 'Player',
-        score: Number(e.score) || 0
-      }))
-      .sort((a, b) => b.score - a.score);
+    const entries = Object.entries(snap.val() || {}).map(([uid, e]) => ({
+      username: (e && (e.username || e.displayName)) || 'Player',
+      score: Number(e && e.score) || 0,
+      uid: (e && e.uid) || uid,
+    }));
+    return cleanRows(entries);
   } catch (fallbackErr) {
     console.error('[FB] Single-player leaderboard fetch failed:', fallbackErr);
     return [];

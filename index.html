@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
-  <link rel="stylesheet" href="style.css?v=18"/>
+  <link rel="stylesheet" href="style.css?v=19"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -93,6 +93,15 @@
       <div id="logo-lizard" aria-hidden="true">🦎</div>
       <h1>Lizard Runner</h1>
       <p class="subtitle">Stay warm. Stay alive.</p>
+
+      <button id="start-profile-btn" type="button" class="start-profile-card" title="View your profile">
+        <span class="start-profile-avatar" aria-hidden="true">🦎</span>
+        <span class="start-profile-text">
+          <span class="start-profile-name" id="start-profile-name">Guest</span>
+          <span class="start-profile-sub" id="start-profile-sub">Guest · View profile</span>
+        </span>
+        <span class="start-profile-arrow" aria-hidden="true">›</span>
+      </button>
 
       <div class="start-instructions desktop-only">
         <span><kbd>↑</kbd><kbd>↓</kbd> Switch lane</span>
@@ -374,20 +383,20 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-<script src="serverConfig.js?v=18"></script>
-<script src="config.js?v=18"></script>
-<script src="serverManager.js?v=18"></script>
-<script src="socketOptions.js?v=18"></script>
-<script src="multiplayerRender.js?v=18"></script>
-<script src="store.js?v=18"></script>
-<script type="module" src="firebase.js?v=18"></script>
-<script src="leaderboard.js?v=18"></script>
-<script src="multiplayer.js?v=18"></script>
-<script src="audio.js?v=18"></script>
-<script src="monitor.js?v=18"></script>
-<script src="authMessages.js?v=18"></script>
-<script src="rewards.js?v=18"></script>
-<script src="game.js?v=18"></script>
+<script src="serverConfig.js?v=19"></script>
+<script src="config.js?v=19"></script>
+<script src="serverManager.js?v=19"></script>
+<script src="socketOptions.js?v=19"></script>
+<script src="multiplayerRender.js?v=19"></script>
+<script src="store.js?v=19"></script>
+<script type="module" src="firebase.js?v=19"></script>
+<script src="leaderboard.js?v=19"></script>
+<script src="multiplayer.js?v=19"></script>
+<script src="audio.js?v=19"></script>
+<script src="monitor.js?v=19"></script>
+<script src="authMessages.js?v=19"></script>
+<script src="rewards.js?v=19"></script>
+<script src="game.js?v=19"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">
