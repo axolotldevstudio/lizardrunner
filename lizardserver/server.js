@@ -18,6 +18,7 @@ const {
 } = require('./constants');
 const { fetchMultiplayerLeaderboard } = require('./stats');
 const { applyRankedMatchResult } = require('./elo');
+const { createProfileService, isGuestProfileId, makeGuestProfileId } = require('./profiles');
 const os = require('os');
 const crypto = require('crypto');
 
@@ -187,6 +188,23 @@ function createServerInstance(port = process.env.PORT || 3001) {
     return timer;
   }
 
+  // Public player profiles (accounts and guests) for friend search and
+  // profile views. Online players come straight from memory.
+  const profiles = createProfileService({
+    getRtdb,
+    getOnlinePlayers: () => {
+      const list = [];
+      playersByFirebaseUid.forEach((p) => {
+        if (!p || p.isBot || !p.socket || !p.socket.connected) return;
+        const id = p.profileId;
+        const name = normalizePublicUsername(p.displayName);
+        if (!id || !name) return;
+        list.push({ id, name, kind: p.isGuest ? 'guest' : 'account', online: true });
+      });
+      return list;
+    }
+  });
+
   async function getPlayer(socket) {
     let auth = socket.handshake.auth || {};
     if (typeof auth === 'string') {
@@ -269,6 +287,35 @@ function createServerInstance(port = process.env.PORT || 3001) {
       player.attachSocket(socket);
     }
     player.isGuest = isGuest;
+
+    // Every player has a public profile id. Accounts use their Firebase uid;
+    // guests use a random id saved in their browser (or one assigned here).
+    // A guest profile is bound to a private browser key: if the key does not
+    // match the stored one, the client gets a fresh profile id instead of
+    // taking over someone else's profile.
+    if (!isGuest) {
+      player.profileId = firebaseUid;
+    } else {
+      const guestKey = typeof auth.profileKey === 'string' ? auth.profileKey : null;
+      try {
+        if (!player.profileId) {
+          const fromAuth = typeof auth.profileId === 'string' && isGuestProfileId(auth.profileId) ? auth.profileId : null;
+          const claimed = fromAuth ? await profiles.registerGuest(fromAuth, player.displayName, guestKey) : false;
+          if (claimed) {
+            player.profileId = fromAuth;
+          } else {
+            const fresh = makeGuestProfileId();
+            await profiles.registerGuest(fresh, player.displayName, guestKey);
+            player.profileId = fresh;
+          }
+        } else {
+          await profiles.registerGuest(player.profileId, player.displayName, guestKey);
+        }
+      } catch (err) {
+        console.warn('[SERVER] Guest profile save failed:', err && err.message ? err.message : err);
+        if (!player.profileId) player.profileId = makeGuestProfileId();
+      }
+    }
 
     // Reconnect to a live match: the player object and match are still here, so
     // re-attach the new socket and send the match start payload again.
@@ -758,6 +805,7 @@ function createServerInstance(port = process.env.PORT || 3001) {
       firebaseUid: player.firebaseUid,
       socketId: player.socketId,
       username: player.displayName,
+      profileId: player.profileId || null,
       resumeToken: player.resumeToken || null,
       ...getServerInfo()
     });
@@ -865,6 +913,69 @@ function createServerInstance(port = process.env.PORT || 3001) {
         });
       }
       socket.emit('friends_status', { online });
+    });
+
+    // ── Player profiles: search by name and view any profile ─────────
+    // Light per-socket limits keep one client from hammering the database.
+    function allowSocialRead(bucket, limit, windowMs) {
+      const now = Date.now();
+      player.socialRead = player.socialRead || {};
+      const hit = player.socialRead[bucket] || { count: 0, start: now };
+      if (now - hit.start > windowMs) {
+        hit.count = 0;
+        hit.start = now;
+      }
+      hit.count += 1;
+      player.socialRead[bucket] = hit;
+      return hit.count <= limit;
+    }
+
+    function readRequestId(body) {
+      if (typeof body?.requestId === 'string') return body.requestId.slice(0, 40);
+      if (typeof body?.requestId === 'number' && Number.isFinite(body.requestId)) return String(body.requestId).slice(0, 40);
+      return null;
+    }
+
+    socket.on('search_players', async (payload = {}) => {
+      const body = payload && typeof payload === 'object' ? payload : {};
+      const requestId = readRequestId(body);
+      const query = normalizePublicUsername(body.query) || '';
+      if (!allowSocialRead('search', 20, 10000)) {
+        socket.emit('player_search_results', { query, requestId, results: [], error: 'Too many searches. Wait a moment and try again.' });
+        return;
+      }
+      if (!query) {
+        socket.emit('player_search_results', { query: '', requestId, results: [], error: 'Type a player name to search.' });
+        return;
+      }
+      try {
+        const results = await profiles.search(query, player.profileId || player.firebaseUid);
+        socket.emit('player_search_results', { query, requestId, results });
+      } catch (err) {
+        console.warn('[SERVER] Player search failed:', err && err.message ? err.message : err);
+        socket.emit('player_search_results', { query, requestId, results: [], error: 'Player search failed. Try again.' });
+      }
+    });
+
+    socket.on('get_profile', async (payload = {}) => {
+      const body = payload && typeof payload === 'object' ? payload : {};
+      const requestId = readRequestId(body);
+      const profileId = typeof body.profileId === 'string' ? body.profileId.trim() : '';
+      if (!allowSocialRead('profile', 60, 10000)) {
+        socket.emit('player_profile', { requestId, profile: null, error: 'Too many profile requests. Wait a moment and try again.' });
+        return;
+      }
+      try {
+        const profile = await profiles.get(profileId);
+        if (!profile) {
+          socket.emit('player_profile', { requestId, profile: null, error: 'Player not found.' });
+          return;
+        }
+        socket.emit('player_profile', { requestId, profile });
+      } catch (err) {
+        console.warn('[SERVER] Profile lookup failed:', err && err.message ? err.message : err);
+        socket.emit('player_profile', { requestId, profile: null, error: 'Could not load this profile. Try again.' });
+      }
     });
 
     // ── Private friend rooms (2-4 players, code or link) ─────────────

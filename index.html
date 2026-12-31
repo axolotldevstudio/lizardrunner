@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://cdn.socket.io" crossorigin/>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossorigin/>
-  <link rel="stylesheet" href="style.css?v=17"/>
+  <link rel="stylesheet" href="style.css?v=18"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -187,11 +187,13 @@
         <button id="mp-join-room-btn" type="button">Join room</button>
       </div>
       <div id="mp-friends-panel" class="mp-panel">
-        <div class="mp-panel-title">Friends <span class="mp-hint">(saved on this device)</span></div>
+        <div class="mp-panel-title">Friends <span class="mp-hint">(saved on this device)</span><button id="mp-my-profile-btn" type="button" class="mp-mini-btn">My profile</button></div>
         <div class="mp-row">
-          <input id="mp-friend-input" type="text" maxlength="20" placeholder="Player name" autocomplete="off" spellcheck="false"/>
+          <input id="mp-friend-input" type="text" maxlength="20" placeholder="Search player name" autocomplete="off" spellcheck="false"/>
+          <button id="mp-friend-search-btn" type="button">Search</button>
           <button id="mp-friend-add-btn" type="button">Add</button>
         </div>
+        <ul id="mp-search-results" class="hidden"></ul>
         <ul id="mp-friends-list"></ul>
       </div>
       <div id="mp-history-panel" class="mp-panel">
@@ -290,6 +292,7 @@
       <p id="go-daily-board" class="hidden"></p>
       <p id="go-ranked-result" class="hidden"></p>
       <p id="go-rematch-msg" class="hidden"></p>
+      <div id="go-rivals" class="mp-row hidden"></div>
 
       <div id="go-buttons">
         <button id="go-rematch-btn" type="button" class="hidden">Rematch</button>
@@ -299,6 +302,23 @@
         <button id="go-home-btn" type="button">Home</button>
       </div>
 
+    </div>
+  </div>
+
+  <!-- ── PLAYER PROFILE ────────────────────────────────── -->
+  <div id="profile-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="profile-name">
+    <div id="profile-panel">
+      <div id="profile-header">
+        <h2 id="profile-name">Player profile</h2>
+        <button id="profile-close-btn" type="button" aria-label="Close profile">✕</button>
+      </div>
+      <p id="profile-tags" class="mp-hint"></p>
+      <p id="profile-history" class="mp-hint hidden"></p>
+      <div id="profile-stats"></div>
+      <p id="profile-msg" class="mp-hint hidden"></p>
+      <div class="mp-row" id="profile-actions">
+        <button id="profile-friend-btn" type="button" class="hidden">Add friend</button>
+      </div>
     </div>
   </div>
 
@@ -354,20 +374,20 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
 <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-<script src="serverConfig.js?v=17"></script>
-<script src="config.js?v=17"></script>
-<script src="serverManager.js?v=17"></script>
-<script src="socketOptions.js?v=17"></script>
-<script src="multiplayerRender.js?v=17"></script>
-<script src="store.js?v=17"></script>
-<script type="module" src="firebase.js?v=17"></script>
-<script src="leaderboard.js?v=17"></script>
-<script src="multiplayer.js?v=17"></script>
-<script src="audio.js?v=17"></script>
-<script src="monitor.js?v=17"></script>
-<script src="authMessages.js?v=17"></script>
-<script src="rewards.js?v=17"></script>
-<script src="game.js?v=17"></script>
+<script src="serverConfig.js?v=18"></script>
+<script src="config.js?v=18"></script>
+<script src="serverManager.js?v=18"></script>
+<script src="socketOptions.js?v=18"></script>
+<script src="multiplayerRender.js?v=18"></script>
+<script src="store.js?v=18"></script>
+<script type="module" src="firebase.js?v=18"></script>
+<script src="leaderboard.js?v=18"></script>
+<script src="multiplayer.js?v=18"></script>
+<script src="audio.js?v=18"></script>
+<script src="monitor.js?v=18"></script>
+<script src="authMessages.js?v=18"></script>
+<script src="rewards.js?v=18"></script>
+<script src="game.js?v=18"></script>
 
 <!-- Pause overlay for single-player -->
 <div id="pause-screen" class="hidden">

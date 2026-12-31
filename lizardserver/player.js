@@ -34,6 +34,9 @@ class Player {
     this.id = firebaseUid ? firebaseUid : `guest_${socket?.id || Math.random().toString(36).slice(2, 8)}`;
     this.displayName = displayName || null;
     this.isGuest = false;
+    // Public profile id: the Firebase uid for accounts, or a browser-saved
+    // guest id. Bots keep it null so they never get a profile link.
+    this.profileId = null;
     this.elo = 1000;
     this.resetForMatch();
     this.disconnectTimer = null;
@@ -109,7 +112,8 @@ class Player {
       energy: Number(this.energy.toFixed(1)),
       sprinting: !!this.sprinting,
       pushCooldown: this.pushCooldown || 0,
-      username: this.displayName || `Player_${String(this.id).slice(0,6)}`
+      username: this.displayName || `Player_${String(this.id).slice(0,6)}`,
+      profileId: this.isBot ? null : (this.profileId || null)
     };
   }
 

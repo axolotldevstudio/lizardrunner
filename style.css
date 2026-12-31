@@ -1384,3 +1384,119 @@ body.mobile-controls-active #copyright-notice { display: none; }
   #mp-chat-bar { bottom: 6px; gap: 4px; }
   .mp-chat-btn { padding: 5px 8px; font-size: 11px; }
 }
+
+/* ── Player search, profiles and result-screen rival links ────────── */
+#mp-search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+#mp-search-results li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+}
+.mp-search-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px; min-width: 0; }
+.mp-search-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.mp-name-btn {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  color: var(--text) !important;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.mp-name-btn:hover { color: var(--green) !important; transform: none !important; text-decoration: underline; }
+.mp-history-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mp-rival-row { display: flex; flex-wrap: wrap; gap: 4px; }
+#profile-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 18px 14px;
+  overflow-y: auto;
+  background: linear-gradient(180deg, rgba(6, 12, 5, 0.82), rgba(6, 12, 5, 0.94));
+  backdrop-filter: blur(3px);
+}
+#profile-panel {
+  width: 100%;
+  max-width: 420px;
+  margin: auto;
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  max-height: 88vh;
+  overflow: hidden;
+  padding: 0 0 12px;
+}
+#profile-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-soft);
+}
+#profile-header h2 { margin: 0; color: var(--text); font-size: 20px; overflow-wrap: anywhere; }
+#profile-close-btn {
+  background: transparent;
+  border: 1px solid var(--border-soft);
+  color: var(--text-dim);
+  border-radius: 999px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+#profile-close-btn:hover { border-color: var(--border-strong); color: var(--text); }
+#profile-tags, #profile-history, #profile-msg { padding: 0 18px; margin: 10px 0 0; }
+#profile-history { color: var(--amber); }
+#profile-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 10px 18px 0;
+  overflow-y: auto;
+}
+.profile-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.profile-stat-label { color: var(--text-faint); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.4px; }
+.profile-stat-val { color: var(--text); font-size: 13px; font-weight: 700; }
+#profile-actions { padding: 10px 18px 0; width: auto; }
+#go-rivals { justify-content: center; margin: 2px 0 6px; }
+.go-rival-btn {
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+  border: 1px solid var(--border-soft) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: var(--text) !important;
+}
+.mp-panel-title { display: flex; align-items: center; gap: 6px; }
+.mp-panel-title .mp-hint { font-weight: 400; }
+#mp-my-profile-btn { margin-left: auto; }

@@ -21,13 +21,29 @@ const mpJoinRoomBtn = document.getElementById('mp-join-room-btn');
 const mpRoomCodeInput = document.getElementById('mp-room-code-input');
 const mpFriendInput = document.getElementById('mp-friend-input');
 const mpFriendAddBtn = document.getElementById('mp-friend-add-btn');
+const mpFriendSearchBtn = document.getElementById('mp-friend-search-btn');
+const mpMyProfileBtn = document.getElementById('mp-my-profile-btn');
+const mpSearchResults = document.getElementById('mp-search-results');
 const mpFriendsList = document.getElementById('mp-friends-list');
 const mpHistoryList = document.getElementById('mp-history-list');
+const profileModal = document.getElementById('profile-modal');
+const profileNameEl = document.getElementById('profile-name');
+const profileTagsEl = document.getElementById('profile-tags');
+const profileHistoryEl = document.getElementById('profile-history');
+const profileStatsEl = document.getElementById('profile-stats');
+const profileMsgEl = document.getElementById('profile-msg');
+const profileFriendBtn = document.getElementById('profile-friend-btn');
+const profileCloseBtn = document.getElementById('profile-close-btn');
 
 const FRIENDS_KEY = 'lizardrun_friends';
+const FRIEND_IDS_KEY = 'lizardrun_friend_ids';
 const HISTORY_KEY = 'lizardrun_mp_history';
 const LIVE_MATCH_KEY = 'lizardrun_mp_live';
 const RESUME_TOKEN_KEY = 'lizardrun_mp_resume_token';
+const PROFILE_ID_KEY = 'lizardrun_profile_id';
+const PROFILE_KEY_KEY = 'lizardrun_profile_key';
+const GUEST_ID_RE = /^g_[a-z0-9]{8,24}$/;
+const GUEST_KEY_RE = /^[a-f0-9]{32,64}$/;
 const FRIENDS_MAX = 20;
 const HISTORY_MAX = 8;
 
@@ -44,6 +60,14 @@ let pendingRoomCode = null;
 let pendingWatchId = null;
 let liveResumeTimer = null;
 let friendsOnline = [];
+let serverReady = false;
+let searchSeq = 0;
+let profileSeq = 0;
+let lastFriendSearchId = null;
+let lastFriendSearch = null;
+let pendingProfileLookup = null;
+let activeProfileRequestId = null;
+let currentProfile = null;
 
 // Guests (including players on Newgrounds) get a friendly temporary name so
 // matches do not show every guest as "Player".
@@ -55,6 +79,48 @@ function getGuestName() {
       localStorage.setItem('lizardrun_guest_name', name);
     }
     return name;
+  } catch (e) {
+    return '';
+  }
+}
+
+// Stable profile id for guests, saved in the browser so other players can open
+// this profile after a match and find it again in friend search.
+function randomHex(byteCount) {
+  const length = byteCount * 2;
+  let hex = '';
+  if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(byteCount);
+    window.crypto.getRandomValues(bytes);
+    hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  } else {
+    while (hex.length < length) hex += Math.random().toString(16).slice(2);
+    hex = hex.slice(0, length);
+  }
+  return /^[a-f0-9]+$/.test(hex) && hex.length === length ? hex : '0'.repeat(length);
+}
+
+function getOrCreateGuestProfileId() {
+  try {
+    const saved = localStorage.getItem(PROFILE_ID_KEY);
+    if (saved && GUEST_ID_RE.test(saved)) return saved;
+    const id = 'g_' + randomHex(8);
+    localStorage.setItem(PROFILE_ID_KEY, id);
+    return id;
+  } catch (e) {
+    return '';
+  }
+}
+
+// Private key that proves ownership of this browser's guest profile. Only its
+// hash is stored on the server, so other players cannot rename the profile.
+function getOrCreateGuestProfileKey() {
+  try {
+    const saved = localStorage.getItem(PROFILE_KEY_KEY);
+    if (saved && GUEST_KEY_RE.test(saved)) return saved;
+    const key = randomHex(24);
+    localStorage.setItem(PROFILE_KEY_KEY, key);
+    return key;
   } catch (e) {
     return '';
   }
@@ -96,15 +162,36 @@ function renderHistory() {
   }
   list.forEach((entry) => {
     const li = document.createElement('li');
+    const main = document.createElement('div');
+    main.className = 'mp-history-main';
     const left = document.createElement('span');
     const rivals = Array.isArray(entry.rivals) && entry.rivals.length ? entry.rivals.join(', ') : 'Bot';
     const outcome = entry.won ? 'Win' : 'Loss';
     left.textContent = `${outcome} vs ${rivals} · ${Math.floor(Number(entry.score) || 0)}m`;
+    main.appendChild(left);
+    // Rival profile buttons (new history entries store real player ids).
+    const rivalList = Array.isArray(entry.rivalList) ? entry.rivalList : [];
+    const row = document.createElement('span');
+    row.className = 'mp-rival-row';
+    let added = 0;
+    rivalList.forEach((r) => {
+      if (!r || !r.name) return;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mp-mini-btn';
+      b.textContent = `👤 ${r.name}`;
+      b.dataset.profileId = r.id || '';
+      b.dataset.profileName = r.name;
+      b.title = `View ${r.name}'s profile`;
+      row.appendChild(b);
+      added += 1;
+    });
+    if (added) main.appendChild(row);
     const right = document.createElement('span');
     right.className = 'mp-hint';
     const when = new Date(Number(entry.at) || Date.now());
     right.textContent = `${entry.mode === 'ranked' ? 'Ranked' : 'Casual'} · ${when.getMonth() + 1}/${when.getDate()}`;
-    li.appendChild(left);
+    li.appendChild(main);
     li.appendChild(right);
     mpHistoryList.appendChild(li);
   });
@@ -117,9 +204,13 @@ function recordMatchHistory(result) {
     const players = Array.isArray(result.players) ? result.players : [];
     const me = players.find((p) => p.id === myId);
     if (!me) return;
-    const rivals = players
-      .filter((p) => p.id !== myId)
-      .map((p) => String(p.username || 'Player').slice(0, 20));
+    const others = players.filter((p) => p && p.id !== myId);
+    const rivals = others.map((p) => String(p.username || 'Player').slice(0, 20));
+    // Only real people get a profile link; bots have no profileId.
+    const rivalList = others
+      .filter((p) => p.profileId && !String(p.id || '').startsWith('bot_'))
+      .slice(0, 3)
+      .map((p) => ({ id: String(p.profileId), name: String(p.username || 'Player').slice(0, 20) }));
     const entry = {
       at: Date.now(),
       mode: result.mode === 'ranked' ? 'ranked' : 'casual',
@@ -127,6 +218,7 @@ function recordMatchHistory(result) {
       reason: result.reason || '',
       score: Math.floor(Number(me.score) || 0),
       rivals: rivals.slice(0, 3),
+      rivalList,
       players: players.length,
     };
     writeJsonStorage(HISTORY_KEY, [entry, ...loadHistory()].slice(0, HISTORY_MAX));
@@ -145,6 +237,36 @@ function loadFriends() {
   return list.map(sanitizeFriendName).filter(Boolean).slice(0, FRIENDS_MAX);
 }
 
+// Friend names are unique per list, so a name -> profile id map removes the
+// guesswork when two players share a display name.
+function loadFriendIds() {
+  const raw = readJsonStorage(FRIEND_IDS_KEY, {});
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
+function saveFriendId(name, profileId) {
+  const clean = sanitizeFriendName(name).toLowerCase();
+  const id = String(profileId || '').trim();
+  if (!clean || !id) return;
+  const map = loadFriendIds();
+  if (map[clean] === id) return;
+  map[clean] = id;
+  writeJsonStorage(FRIEND_IDS_KEY, map);
+}
+
+function forgetFriendId(name) {
+  const clean = sanitizeFriendName(name).toLowerCase();
+  const map = loadFriendIds();
+  if (!(clean in map)) return;
+  delete map[clean];
+  writeJsonStorage(FRIEND_IDS_KEY, map);
+}
+
+function isFriendName(name) {
+  const low = sanitizeFriendName(name).toLowerCase();
+  return Boolean(low) && loadFriends().some((f) => f.toLowerCase() === low);
+}
+
 function renderFriends() {
   if (!mpFriendsList) return;
   mpFriendsList.textContent = '';
@@ -152,15 +274,20 @@ function renderFriends() {
   if (!friends.length) {
     const li = document.createElement('li');
     li.className = 'mp-hint';
-    li.textContent = 'Add friends by player name. A green label shows who is online now.';
+    li.textContent = 'Search a player name to find people, view their profiles and add friends. A green label shows who is online now.';
     mpFriendsList.appendChild(li);
     return;
   }
   const onlineSet = new Set(friendsOnline.map((name) => name.toLowerCase()));
   friends.forEach((name) => {
     const li = document.createElement('li');
-    const label = document.createElement('span');
+    const label = document.createElement('button');
+    label.type = 'button';
+    label.className = 'mp-name-btn';
     label.textContent = name;
+    label.dataset.viewFriend = name;
+    label.dataset.friendProfileId = loadFriendIds()[name.toLowerCase()] || '';
+    label.title = `View ${name}'s profile`;
     const right = document.createElement('span');
     const isOnline = onlineSet.has(name.toLowerCase());
     const dot = document.createElement('span');
@@ -190,31 +317,338 @@ function refreshFriendsStatus() {
   renderFriends();
 }
 
-function addFriendFromInput() {
-  const name = sanitizeFriendName(mpFriendInput?.value);
-  if (!name) {
-    setStatus('Type a player name first.', 'error');
-    return;
-  }
+function addFriendByName(rawName, profileId = null) {
+  const name = sanitizeFriendName(rawName);
+  if (!name) return { ok: false, message: 'Type a player name first.', type: 'error' };
   const friends = loadFriends();
   if (friends.some((f) => f.toLowerCase() === name.toLowerCase())) {
-    setStatus(`${name} is already in your friends list.`, 'info');
-    return;
+    if (profileId) saveFriendId(name, profileId);
+    return { ok: false, message: `${name} is already in your friends list.`, type: 'info' };
   }
   if (friends.length >= FRIENDS_MAX) {
-    setStatus(`Your friends list is full (${FRIENDS_MAX}).`, 'error');
-    return;
+    return { ok: false, message: `Your friends list is full (${FRIENDS_MAX}).`, type: 'error' };
   }
   writeJsonStorage(FRIENDS_KEY, [...friends, name]);
-  if (mpFriendInput) mpFriendInput.value = '';
+  if (profileId) saveFriendId(name, profileId);
   refreshFriendsStatus();
+  return { ok: true, message: `Added ${name} to your friends list.`, type: 'success' };
+}
+
+function addFriendFromInput() {
+  const res = addFriendByName(mpFriendInput?.value);
+  if (res.ok && mpFriendInput) mpFriendInput.value = '';
+  setStatus(res.message, res.type);
+  if (res.ok) renderSearchResults();
 }
 
 function removeFriend(name) {
-  const friends = loadFriends().filter((f) => f.toLowerCase() !== String(name).toLowerCase());
+  const clean = sanitizeFriendName(name);
+  const friends = loadFriends().filter((f) => f.toLowerCase() !== clean.toLowerCase());
   writeJsonStorage(FRIENDS_KEY, friends);
-  friendsOnline = friendsOnline.filter((f) => f.toLowerCase() !== String(name).toLowerCase());
+  forgetFriendId(clean);
+  friendsOnline = friendsOnline.filter((f) => f.toLowerCase() !== clean.toLowerCase());
   refreshFriendsStatus();
+  renderSearchResults();
+  const res = { ok: true, message: `Removed ${clean} from your friends list.`, type: 'info' };
+  return res;
+}
+
+// ── Player search and profiles ────────────────────────────────────
+// Profiles work on any screen (lobby, result screen). This waits until the
+// server has sent its first payload, so an event is never sent too early.
+async function ensureServerReady() {
+  if (connected && serverReady && socket && socket.connected) return true;
+  if (!socket || !socket.connected) {
+    await connectMultiplayer();
+  }
+  if (!socket || !socket.connected) return false;
+  if (connected && serverReady) return true;
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      if (connected && serverReady && socket && socket.connected) {
+        clearInterval(timer);
+        resolve(true);
+      } else if (Date.now() - startedAt > 3500 || (!connectingPromise && (!socket || !socket.connected))) {
+        clearInterval(timer);
+        resolve(false);
+      }
+    }, 100);
+  });
+}
+
+function renderSearchMessage(message) {
+  if (!mpSearchResults) return;
+  mpSearchResults.textContent = '';
+  mpSearchResults.classList.remove('hidden');
+  const li = document.createElement('li');
+  li.className = 'mp-hint';
+  li.textContent = message;
+  mpSearchResults.appendChild(li);
+}
+
+function renderSearchResults() {
+  if (!mpSearchResults) return;
+  if (!lastFriendSearch) {
+    mpSearchResults.textContent = '';
+    mpSearchResults.classList.add('hidden');
+    return;
+  }
+  const { results, error } = lastFriendSearch;
+  if (error) {
+    renderSearchMessage(error);
+    return;
+  }
+  if (!results.length) {
+    renderSearchMessage('No players found. Check the spelling, or press Add to save the name anyway.');
+    return;
+  }
+  mpSearchResults.textContent = '';
+  mpSearchResults.classList.remove('hidden');
+  results.forEach((r) => {
+    if (!r || !r.id || !r.name) return;
+    const li = document.createElement('li');
+    const left = document.createElement('span');
+    left.className = 'mp-search-name';
+    const name = document.createElement('strong');
+    name.textContent = r.name;
+    const tags = document.createElement('span');
+    tags.className = 'mp-hint';
+    tags.textContent = ` ${r.kind === 'account' ? 'Account' : 'Guest'} · ${r.online ? 'Online' : 'Offline'}`;
+    left.appendChild(name);
+    left.appendChild(tags);
+    const actions = document.createElement('span');
+    actions.className = 'mp-search-actions';
+    const viewBtn = document.createElement('button');
+    viewBtn.type = 'button';
+    viewBtn.className = 'mp-mini-btn';
+    viewBtn.textContent = 'Profile';
+    viewBtn.dataset.viewProfile = r.id;
+    viewBtn.dataset.profileName = r.name;
+    actions.appendChild(viewBtn);
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'mp-mini-btn';
+    const already = isFriendName(r.name);
+    addBtn.textContent = already ? '✓ Friend' : 'Add';
+    addBtn.disabled = already;
+    addBtn.dataset.addFriend = r.name;
+    addBtn.dataset.addFriendId = r.id;
+    actions.appendChild(addBtn);
+    li.appendChild(left);
+    li.appendChild(actions);
+    mpSearchResults.appendChild(li);
+  });
+}
+
+async function searchPlayersForFriend() {
+  const query = sanitizeFriendName(mpFriendInput?.value);
+  if (!query) {
+    setStatus('Type a player name first.', 'error');
+    return;
+  }
+  lastFriendSearch = null;
+  lastFriendSearchId = null;
+  renderSearchMessage('Searching for players...');
+  const ready = await ensureServerReady();
+  if (!ready) {
+    lastFriendSearch = { results: [], error: 'Could not connect to player search.' };
+    renderSearchResults();
+    setStatus('Could not connect to player search.', 'error');
+    return;
+  }
+  searchSeq += 1;
+  lastFriendSearchId = 'fsearch_' + searchSeq;
+  socket.emit('search_players', { query, requestId: lastFriendSearchId });
+}
+
+function showProfileLoading(name) {
+  currentProfile = null;
+  if (profileNameEl) profileNameEl.textContent = sanitizeFriendName(name) || 'Player profile';
+  if (profileTagsEl) profileTagsEl.textContent = 'Loading profile...';
+  if (profileHistoryEl) { profileHistoryEl.textContent = ''; profileHistoryEl.classList.add('hidden'); }
+  if (profileStatsEl) profileStatsEl.textContent = '';
+  if (profileMsgEl) { profileMsgEl.textContent = ''; profileMsgEl.classList.add('hidden'); }
+  if (profileFriendBtn) profileFriendBtn.classList.add('hidden');
+  if (profileModal) profileModal.classList.remove('hidden');
+}
+
+function showProfileMessage(name, message) {
+  currentProfile = null;
+  if (profileNameEl) profileNameEl.textContent = sanitizeFriendName(name) || 'Player profile';
+  if (profileTagsEl) profileTagsEl.textContent = '';
+  if (profileHistoryEl) { profileHistoryEl.textContent = ''; profileHistoryEl.classList.add('hidden'); }
+  if (profileStatsEl) profileStatsEl.textContent = '';
+  if (profileMsgEl) { profileMsgEl.textContent = message || 'Could not load this profile.'; profileMsgEl.classList.remove('hidden'); }
+  if (profileFriendBtn) profileFriendBtn.classList.add('hidden');
+  if (profileModal) profileModal.classList.remove('hidden');
+}
+
+function closeProfileModal() {
+  activeProfileRequestId = null;
+  pendingProfileLookup = null;
+  currentProfile = null;
+  if (profileModal) profileModal.classList.add('hidden');
+}
+
+function formatLastSeen(ts) {
+  const value = Number(ts) || 0;
+  if (!value) return '';
+  try {
+    return new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  } catch (e) {
+    return '';
+  }
+}
+
+function getRivalRecord(profile) {
+  const lowName = String(profile.name || '').toLowerCase();
+  let matches = 0;
+  let wins = 0;
+  let losses = 0;
+  loadHistory().forEach((entry) => {
+    const rivalList = Array.isArray(entry.rivalList) ? entry.rivalList : [];
+    const played = rivalList.some((r) => r && ((profile.id && r.id === profile.id) || String(r.name || '').toLowerCase() === lowName));
+    if (!played) return;
+    matches += 1;
+    if (entry.won) wins += 1;
+    else losses += 1;
+  });
+  return { matches, wins, losses };
+}
+
+function renderProfile(profile) {
+  if (!profile) return;
+  currentProfile = profile;
+  if (profileNameEl) profileNameEl.textContent = profile.name || 'Player';
+  const tags = [profile.kind === 'account' ? 'Account' : 'Guest'];
+  if (profile.online) {
+    tags.push('Online now');
+  } else {
+    const seen = formatLastSeen(profile.lastSeen);
+    tags.push(seen ? `Offline · last seen ${seen}` : 'Offline');
+  }
+  if (profileTagsEl) profileTagsEl.textContent = tags.join(' · ');
+  const stats = profile.stats || {};
+  const totalMatches = Number(stats.matches) || 0;
+  if (profileStatsEl) {
+    profileStatsEl.textContent = '';
+    const rows = [];
+    if (profile.kind === 'account' && profile.ranked) {
+      rows.push(['Ranked ELO', String(Number(profile.ranked.elo) || 1000)]);
+      rows.push(['Rank', String(profile.ranked.rank || 'Bronze')]);
+      rows.push(['Ranked wins / losses', `${Number(profile.ranked.wins) || 0} / ${Number(profile.ranked.losses) || 0}`]);
+    }
+    rows.push(['Online matches', String(totalMatches)]);
+    rows.push(['Wins / losses', `${Number(stats.wins) || 0} / ${Number(stats.losses) || 0}`]);
+    rows.push(['Win rate', totalMatches ? `${stats.winRate || 0}%` : '—']);
+    rows.push(['Best score', stats.bestScore ? `${Number(stats.bestScore)}m` : '—']);
+    rows.push(['Total kills', String(Number(stats.kills) || 0)]);
+    rows.push(['Best placement', stats.bestPlacement ? `#${Number(stats.bestPlacement)}` : '—']);
+    rows.forEach(([label, value]) => {
+      const row = document.createElement('div');
+      row.className = 'profile-stat';
+      const l = document.createElement('span');
+      l.className = 'profile-stat-label';
+      l.textContent = label;
+      const v = document.createElement('span');
+      v.className = 'profile-stat-val';
+      v.textContent = value;
+      row.appendChild(l);
+      row.appendChild(v);
+      profileStatsEl.appendChild(row);
+    });
+  }
+  if (profileHistoryEl) {
+    const rec = getRivalRecord(profile);
+    if (rec.matches > 0) {
+      profileHistoryEl.textContent = `You played them in ${rec.matches} recent match${rec.matches === 1 ? '' : 'es'} (${rec.wins} win${rec.wins === 1 ? '' : 's'}, ${rec.losses} loss${rec.losses === 1 ? '' : 'es'}).`;
+      profileHistoryEl.classList.remove('hidden');
+    } else {
+      profileHistoryEl.textContent = '';
+      profileHistoryEl.classList.add('hidden');
+    }
+  }
+  if (profileMsgEl) {
+    const rankedGames = Number(profile.ranked && profile.ranked.games) || 0;
+    if (profile.kind === 'guest') {
+      profileMsgEl.textContent = 'Guest player: stats come from online matches. Ranked mode needs an account.';
+      profileMsgEl.classList.remove('hidden');
+    } else if (totalMatches === 0 && rankedGames === 0) {
+      profileMsgEl.textContent = 'No online matches played yet.';
+      profileMsgEl.classList.remove('hidden');
+    } else {
+      profileMsgEl.textContent = '';
+      profileMsgEl.classList.add('hidden');
+    }
+  }
+  if (profileFriendBtn) {
+    profileFriendBtn.classList.remove('hidden');
+    const myId = window.multiplayer?.profileId || null;
+    if (myId && profile.id === myId) {
+      profileFriendBtn.textContent = 'This is you';
+      profileFriendBtn.disabled = true;
+      profileFriendBtn.dataset.friendName = '';
+    } else {
+      const added = isFriendName(profile.name);
+      profileFriendBtn.textContent = added ? 'Remove friend' : 'Add friend';
+      profileFriendBtn.disabled = false;
+      profileFriendBtn.dataset.friendName = profile.name;
+    }
+  }
+}
+
+async function requestProfileById(profileId, name) {
+  const id = String(profileId || '').trim();
+  if (!id) {
+    showProfileMessage(name, 'This player has no profile yet.');
+    return;
+  }
+  showProfileLoading(name);
+  const ready = await ensureServerReady();
+  if (!ready) {
+    showProfileMessage(name, 'Could not connect to load this profile.');
+    return;
+  }
+  profileSeq += 1;
+  activeProfileRequestId = 'profile_' + profileSeq;
+  pendingProfileLookup = null;
+  socket.emit('get_profile', { profileId: id, requestId: activeProfileRequestId });
+}
+
+async function openProfileByName(name) {
+  const clean = sanitizeFriendName(name);
+  if (!clean) return;
+  showProfileLoading(clean);
+  const ready = await ensureServerReady();
+  if (!ready) {
+    showProfileMessage(clean, 'Could not connect to load this profile.');
+    return;
+  }
+  profileSeq += 1;
+  activeProfileRequestId = null;
+  pendingProfileLookup = { requestId: 'plookup_' + profileSeq, name: clean };
+  socket.emit('search_players', { query: clean, requestId: pendingProfileLookup.requestId });
+}
+
+function openProfile(profileId, name) {
+  return requestProfileById(profileId, name);
+}
+
+// Open your own profile (the server serves it like any other profile).
+async function openMyProfile() {
+  showProfileLoading('My profile');
+  const ready = await ensureServerReady();
+  if (!ready) {
+    showProfileMessage('My profile', 'Could not connect to load your profile.');
+    return;
+  }
+  const id = window.multiplayer?.profileId || null;
+  if (!id) {
+    showProfileMessage('My profile', 'Your profile is not ready yet. Try again in a moment.');
+    return;
+  }
+  requestProfileById(id, 'My profile');
 }
 
 // ── Live match marker (used to resume after a page refresh) ───────
@@ -341,6 +775,7 @@ function renderRoomPanel() {
 
 function syncConnectedUi(s) {
   connected = Boolean(s?.connected);
+  if (!connected) serverReady = false;
   mpFindBtn.disabled = !connected;
   mpCancelBtn.disabled = !connected || !waiting;
   if (connected) {
@@ -385,6 +820,7 @@ async function doConnectMultiplayer() {
     return;
   }
   leftScreenWhileConnecting = false;
+  serverReady = false;
   // If user provided a manual URL, use it; otherwise use serverManager to pick best
   const manual = getSelectedServerUrl();
 
@@ -412,6 +848,10 @@ async function doConnectMultiplayer() {
     // lets a refreshed page keep the same guest identity and live match.
     const guestName = getGuestName();
     if (guestName) authPayload.guestName = guestName;
+    const profileId = getOrCreateGuestProfileId();
+    if (profileId) authPayload.profileId = profileId;
+    const profileKey = getOrCreateGuestProfileKey();
+    if (profileKey) authPayload.profileKey = profileKey;
     try {
       const resumeToken = sessionStorage.getItem(RESUME_TOKEN_KEY);
       if (resumeToken) authPayload.resumeToken = resumeToken;
@@ -481,6 +921,7 @@ async function doConnectMultiplayer() {
 
     s.on('connect_error', (error) => {
       connected = false;
+      serverReady = false;
       waiting = false;
       setStatus(`Connect failed: ${error.message}`, 'error');
       mpConnectBtn.classList.remove('hidden');
@@ -492,8 +933,16 @@ async function doConnectMultiplayer() {
     });
 
     s.on('connected', (payload) => {
+      serverReady = true;
       if (payload?.playerId) {
         window.multiplayer.playerId = payload.playerId;
+      }
+      if (payload?.profileId) {
+        window.multiplayer.profileId = payload.profileId;
+        // Remember the guest profile id the server confirmed or assigned.
+        if (typeof payload.profileId === 'string' && GUEST_ID_RE.test(payload.profileId)) {
+          try { localStorage.setItem(PROFILE_ID_KEY, payload.profileId); } catch (e) {}
+        }
       }
       if (payload?.resumeToken) {
         try { sessionStorage.setItem(RESUME_TOKEN_KEY, payload.resumeToken); } catch (e) {}
@@ -511,6 +960,7 @@ async function doConnectMultiplayer() {
 
     s.on('disconnect', async (reason) => {
       connected = false;
+      serverReady = false;
       logMultiplayer('Disconnected from server: ' + reason);
       // attempt failover
       try {
@@ -589,6 +1039,43 @@ async function doConnectMultiplayer() {
     renderFriends();
   });
 
+  socket.on('player_search_results', (payload) => {
+    if (!payload) return;
+    const requestId = payload.requestId || null;
+    const results = Array.isArray(payload.results) ? payload.results : [];
+    // A profile opened from a friend name first resolves the name to an id.
+    if (pendingProfileLookup && requestId === pendingProfileLookup.requestId) {
+      const wanted = pendingProfileLookup.name;
+      pendingProfileLookup = null;
+      const low = wanted.toLowerCase();
+      const match = results.find((r) => r && r.name && String(r.name).toLowerCase() === low) || null;
+      if (match && match.id) {
+        requestProfileById(match.id, match.name);
+      } else {
+        showProfileMessage(wanted, payload.error || 'No player with that name was found.');
+      }
+      return;
+    }
+    if (requestId && requestId === lastFriendSearchId) {
+      lastFriendSearch = { results, error: payload.error || null };
+      renderSearchResults();
+    }
+  });
+
+  socket.on('player_profile', (payload) => {
+    if (!payload) return;
+    const requestId = payload.requestId || null;
+    if (activeProfileRequestId && requestId && requestId !== activeProfileRequestId) return;
+    if (payload.profile) {
+      renderProfile(payload.profile);
+      // Learn the id of a friend who was opened by name.
+      if (isFriendName(payload.profile.name)) saveFriendId(payload.profile.name, payload.profile.id);
+    } else {
+      const shownName = profileNameEl ? profileNameEl.textContent : 'Player profile';
+      showProfileMessage(shownName, payload.error || 'Player not found.');
+    }
+  });
+
   socket.on('lobby_update', (payload) => {
     if (!payload) return;
     lobbyState = payload;
@@ -637,6 +1124,7 @@ async function doConnectMultiplayer() {
 
   function enterMatch(payload, opts = {}) {
     if (!payload) return;
+    closeProfileModal();
     matchId = payload.matchId || null;
     spectating = Boolean(opts.spectating || payload.spectating || !payload.myPlayerId);
     waiting = false;
@@ -882,8 +1370,10 @@ function disconnectMultiplayer() {
   waiting = false;
   matchId = null;
   connected = false;
+  serverReady = false;
   spectating = false;
   lobbyState = null;
+  closeProfileModal();
   clearLiveMatch();
   const oldSocket = socket;
   socket = null;
@@ -974,16 +1464,63 @@ mpRoomStartBtn?.addEventListener('click', startRoom);
 mpRoomLeaveBtn?.addEventListener('click', leaveRoom);
 mpRoomCopyBtn?.addEventListener('click', copyRoomInviteLink);
 mpFriendAddBtn?.addEventListener('click', addFriendFromInput);
+mpFriendSearchBtn?.addEventListener('click', searchPlayersForFriend);
 mpFriendInput?.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter') {
     ev.preventDefault();
-    addFriendFromInput();
+    searchPlayersForFriend();
   }
 });
 mpFriendsList?.addEventListener('click', (ev) => {
-  const btn = ev.target && ev.target.closest ? ev.target.closest('button[data-remove-friend]') : null;
-  if (btn) removeFriend(btn.dataset.removeFriend);
+  const target = ev.target;
+  const removeBtn = target && target.closest ? target.closest('button[data-remove-friend]') : null;
+  if (removeBtn) { removeFriend(removeBtn.dataset.removeFriend); return; }
+  const viewBtn = target && target.closest ? target.closest('button[data-view-friend]') : null;
+  if (viewBtn) {
+    if (viewBtn.dataset.friendProfileId) openProfile(viewBtn.dataset.friendProfileId, viewBtn.dataset.viewFriend);
+    else openProfileByName(viewBtn.dataset.viewFriend);
+  }
 });
+mpSearchResults?.addEventListener('click', (ev) => {
+  const target = ev.target;
+  const viewBtn = target && target.closest ? target.closest('button[data-view-profile]') : null;
+  if (viewBtn) { openProfile(viewBtn.dataset.viewProfile, viewBtn.dataset.profileName); return; }
+  const addBtn = target && target.closest ? target.closest('button[data-add-friend]') : null;
+  if (addBtn) {
+    const res = addFriendByName(addBtn.dataset.addFriend, addBtn.dataset.addFriendId || null);
+    setStatus(res.message, res.type);
+    renderSearchResults();
+  }
+});
+mpHistoryList?.addEventListener('click', (ev) => {
+  const target = ev.target;
+  const btn = target && target.closest ? target.closest('button[data-profile-id]') : null;
+  if (btn) openProfile(btn.dataset.profileId, btn.dataset.profileName);
+});
+profileCloseBtn?.addEventListener('click', closeProfileModal);
+profileModal?.addEventListener('click', (ev) => {
+  if (ev.target === profileModal) closeProfileModal();
+});
+profileFriendBtn?.addEventListener('click', () => {
+  const name = profileFriendBtn.dataset.friendName;
+  if (!name) return;
+  const profileId = currentProfile && currentProfile.id ? currentProfile.id : null;
+  let res;
+  if (isFriendName(name)) {
+    res = removeFriend(name); // also refreshes search results
+  } else {
+    res = addFriendByName(name, profileId);
+    renderSearchResults();
+  }
+  setStatus(res.message, res.type);
+  if (currentProfile) renderProfile(currentProfile);
+});
+mpMyProfileBtn?.addEventListener('click', openMyProfile);
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') closeProfileModal();
+  });
+}
 
 document.getElementById('multiplayer-btn')?.addEventListener('click', showMultiplayerScreen);
 
@@ -1016,6 +1553,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 window.multiplayer = {
   socket,
   playerId: null,
+  profileId: null,
+  openProfile,
+  openProfileByName,
+  openMyProfile,
+  searchPlayers: searchPlayersForFriend,
+  closeProfile: closeProfileModal,
   isConnected: () => connected,
   getMatchId: () => matchId,
   isSpectating: () => spectating,

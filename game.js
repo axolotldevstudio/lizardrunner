@@ -2658,8 +2658,13 @@ new p5(function(p) {
     const restartBtnEl = document.getElementById('restart-btn');
     const rematchBtnEl = document.getElementById('go-rematch-btn');
     const rematchMsgEl = document.getElementById('go-rematch-msg');
+    const rivalsEl = document.getElementById('go-rivals');
     if (rematchBtnEl) rematchBtnEl.classList.add('hidden');
     if (rematchMsgEl) rematchMsgEl.classList.add('hidden');
+    if (rivalsEl) {
+      rivalsEl.textContent = '';
+      rivalsEl.classList.add('hidden');
+    }
     document.getElementById('mp-chat-bar')?.classList.add('hidden');
 
     // ── Multiplayer: server is authoritative. Stats/leaderboard were already
@@ -2696,6 +2701,21 @@ new p5(function(p) {
         rematchBtnEl.textContent = 'Rematch';
       }
       if (rematchMsgEl) { rematchMsgEl.textContent = ''; rematchMsgEl.classList.add('hidden'); }
+      // Profile buttons for the people you just played (bots have no profile).
+      if (rivalsEl) {
+        const profileRivals = (mpResult.players || []).filter((pl) => pl && pl.profileId && pl.id !== mpMyId);
+        profileRivals.slice(0, 4).forEach((pl) => {
+          const btn = document.createElement('button');
+          const rivalName = pl.username || 'Player';
+          btn.type = 'button';
+          btn.className = 'mp-mini-btn go-rival-btn';
+          btn.textContent = `👤 ${rivalName}`;
+          btn.title = `View ${rivalName}'s profile`;
+          btn.addEventListener('click', () => window.multiplayer?.openProfile?.(pl.profileId, rivalName));
+          rivalsEl.appendChild(btn);
+        });
+        rivalsEl.classList.toggle('hidden', profileRivals.length === 0);
+      }
       window.fbTrack?.('multiplayer_match_end', {
         mode: mpResult.mode || 'casual',
         result: title,

@@ -8,6 +8,7 @@ process.env.REMATCH_WAIT_MS = '4000';
 
 const { io: Client } = require('socket.io-client');
 const createServerInstance = require('../server');
+const { getRtdb } = require('../firebase');
 
 jest.setTimeout(60000);
 
@@ -65,8 +66,8 @@ async function connectClient(port, uid) {
   return { client, payload };
 }
 
-async function connectGuest(port, guestName) {
-  const client = openClient(port, { guestName });
+async function connectGuest(port, guestName, extra = {}) {
+  const client = openClient(port, { guestName, ...extra });
   const payload = await waitFor(client, 'connected', () => true, 10000);
   return { client, payload };
 }
@@ -181,6 +182,8 @@ describe('social multiplayer', () => {
     expect(start.matchId).toMatch(/^match_/);
     expect(created.code).toMatch(/^[A-Z0-9]{4}$/);
     expect(start.players).toHaveLength(2);
+    const bot = start.players.find((p) => String(p.id).startsWith('bot_'));
+    expect(bot.profileId).toBeNull();
     a.client.close();
     await sleep(100);
   });
@@ -423,6 +426,270 @@ describe('social multiplayer', () => {
 
     alice.client.close();
     await sleep(100);
+  });
+
+  test('player profiles can be found by name and opened for accounts and guests', async () => {
+    const rtdb = getRtdb();
+    await rtdb.ref('users/profile-alice').set({
+      username: 'Alice',
+      elo: 1240,
+      rank: 'Platinum',
+      rankedGames: 3,
+      rankedWins: 2,
+      rankedLosses: 1,
+      lastRankedResultAt: 1700000000000,
+    });
+    await rtdb.ref('multiplayer/stats/profile-alice').set({
+      username: 'Alice',
+      matches: 5,
+      wins: 4,
+      losses: 1,
+      totalKills: 7,
+      top3Finishes: 5,
+      bestPlacement: 1,
+      bestScore: 410,
+      lastMatch: 1700000000000,
+    });
+
+    const alice = await connectClient(port, 'profile-alice');
+    expect(alice.payload.profileId).toBe('profile-alice');
+    const guest = await connectGuest(port, 'GuestBuddy');
+    expect(guest.payload.profileId).toMatch(/^g_[a-z0-9]{8,24}$/);
+
+    // Search from the guest for the account by a partial name.
+    const search = waitFor(guest.client, 'player_search_results');
+    guest.client.emit('search_players', { query: 'ali', requestId: 's1' });
+    const found = await search;
+    expect(found.requestId).toBe('s1');
+    expect(found.results).toContainEqual(expect.objectContaining({ id: 'profile-alice', name: 'Alice', kind: 'account', online: true }));
+    // You never find yourself in search results.
+    expect(found.results.some((r) => r.id === guest.payload.profileId)).toBe(false);
+
+    // Open the account profile.
+    const profilePromise = waitFor(guest.client, 'player_profile');
+    guest.client.emit('get_profile', { profileId: 'profile-alice', requestId: 'p1' });
+    const aliceProfile = await profilePromise;
+    expect(aliceProfile.requestId).toBe('p1');
+    expect(aliceProfile.profile).toMatchObject({
+      id: 'profile-alice',
+      name: 'Alice',
+      kind: 'account',
+      online: true,
+      ranked: { elo: 1240, rank: 'Platinum', wins: 2, losses: 1, games: 3 },
+      stats: { matches: 5, wins: 4, losses: 1, kills: 7, bestScore: 410, bestPlacement: 1 },
+    });
+
+    // Search from the account for the guest (online, guest profile).
+    const guestSearch = waitFor(alice.client, 'player_search_results');
+    alice.client.emit('search_players', { query: 'buddy' });
+    const guestResults = await guestSearch;
+    expect(guestResults.results).toContainEqual(expect.objectContaining({
+      id: guest.payload.profileId,
+      name: 'GuestBuddy',
+      kind: 'guest',
+      online: true,
+    }));
+
+    const guestProfilePromise = waitFor(alice.client, 'player_profile');
+    alice.client.emit('get_profile', { profileId: guest.payload.profileId });
+    const guestProfile = await guestProfilePromise;
+    expect(guestProfile.profile).toMatchObject({
+      id: guest.payload.profileId,
+      name: 'GuestBuddy',
+      kind: 'guest',
+      online: true,
+      ranked: null,
+    });
+    expect(guestProfile.profile.stats.matches).toBe(0);
+
+    // A guest profile is remembered after the guest leaves.
+    guest.client.close();
+    await sleep(150);
+    const offlineLookup = waitFor(alice.client, 'player_profile');
+    alice.client.emit('get_profile', { profileId: guest.payload.profileId });
+    const offlineGuest = await offlineLookup;
+    expect(offlineGuest.profile).toMatchObject({
+      id: guest.payload.profileId,
+      name: 'GuestBuddy',
+      kind: 'guest',
+      online: false,
+    });
+
+    // Bad ids and unknown players fail cleanly.
+    const bad = waitFor(alice.client, 'player_profile');
+    alice.client.emit('get_profile', { profileId: '../../users/profile-alice' });
+    expect((await bad).profile).toBeNull();
+    const missing = waitFor(alice.client, 'player_profile');
+    alice.client.emit('get_profile', { profileId: 'uid-nobody' });
+    const missingRes = await missing;
+    expect(missingRes.profile).toBeNull();
+    expect(missingRes.error).toMatch(/not found/i);
+
+    // Markup-only search returns no results and a hint.
+    const badSearch = waitFor(alice.client, 'player_search_results');
+    alice.client.emit('search_players', { query: '<>' });
+    const badSearchRes = await badSearch;
+    expect(badSearchRes.results).toEqual([]);
+    expect(badSearchRes.error).toMatch(/name/i);
+
+    // Search is rate limited so one client cannot flood the server.
+    let lastSearch = null;
+    for (let i = 0; i < 25; i++) {
+      const res = waitFor(alice.client, 'player_search_results');
+      alice.client.emit('search_players', { query: 'Alice', requestId: 'flood' + i });
+      lastSearch = await res;
+    }
+    expect(lastSearch.error).toMatch(/too many/i);
+
+    alice.client.close();
+    await sleep(100);
+  });
+
+  test('guest profiles keep match stats that stay viewable after the match', async () => {
+    const g1 = await connectGuest(port, 'Gina', { profileId: 'g_ginatest0001' });
+    const g2 = await connectGuest(port, 'Gabe', { profileId: 'g_gabetest0002' });
+    expect(g1.payload.profileId).toBe('g_ginatest0001');
+    expect(g2.payload.profileId).toBe('g_gabetest0002');
+
+    g1.client.emit('create_room');
+    const created = await waitFor(g1.client, 'room_created');
+    const full = waitFor(g1.client, 'lobby_update', (p) => p.count === 2);
+    g2.client.emit('join_room', { code: created.code });
+    await full;
+    const starts = [waitFor(g1.client, 'match_start'), waitFor(g2.client, 'match_start')];
+    g1.client.emit('room_start');
+    const [start1, start2] = await Promise.all(starts);
+    expect(start1.players.find((p) => p.id === g1.payload.playerId).profileId).toBe('g_ginatest0001');
+    expect(start2.players.find((p) => p.id === g2.payload.playerId).profileId).toBe('g_gabetest0002');
+
+    const [end1] = await Promise.all([waitFor(g1.client, 'match_end'), waitFor(g2.client, 'match_end')]);
+    // Both humans appear in the result with their profile ids so the client
+    // can offer profile buttons after the match.
+    expect(end1.players.find((p) => p.id === g1.payload.playerId).profileId).toBe('g_ginatest0001');
+    expect(end1.players.find((p) => p.id === g2.payload.playerId).profileId).toBe('g_gabetest0002');
+
+    // Stats are written just after match_end; poll briefly until both show up.
+    const viewer = await connectGuest(port, 'Viewer', { profileId: 'g_viewer000003' });
+    let p1 = null;
+    let p2 = null;
+    for (let i = 0; i < 30 && (!p1 || !p2); i++) {
+      await sleep(100);
+      const r1 = waitFor(viewer.client, 'player_profile');
+      viewer.client.emit('get_profile', { profileId: 'g_ginatest0001' });
+      p1 = (await r1).profile;
+      const r2 = waitFor(viewer.client, 'player_profile');
+      viewer.client.emit('get_profile', { profileId: 'g_gabetest0002' });
+      p2 = (await r2).profile;
+      if (p1 && p2 && (p1.stats.matches < 1 || p2.stats.matches < 1)) {
+        p1 = null;
+        p2 = null;
+      }
+    }
+    expect(p1).toBeTruthy();
+    expect(p2).toBeTruthy();
+    expect(p1.stats.matches).toBeGreaterThanOrEqual(1);
+    expect(p2.stats.matches).toBeGreaterThanOrEqual(1);
+    expect(p1.stats.wins + p1.stats.losses).toBeGreaterThanOrEqual(1);
+    expect(p1.stats.bestScore).toBeGreaterThan(0);
+    expect(p2.stats.bestScore).toBeGreaterThan(0);
+    expect(p1.ranked).toBeNull();
+
+    // After Gabe leaves, the profile is still there and marked offline.
+    g2.client.close();
+    await sleep(200);
+    const offline = waitFor(viewer.client, 'player_profile');
+    viewer.client.emit('get_profile', { profileId: 'g_gabetest0002' });
+    const gabeOffline = await offline;
+    expect(gabeOffline.profile).toMatchObject({ id: 'g_gabetest0002', name: 'Gabe', kind: 'guest', online: false });
+    expect(gabeOffline.profile.stats.matches).toBeGreaterThanOrEqual(1);
+
+    // And a later search by name finds the guest who already left.
+    const search = waitFor(viewer.client, 'player_search_results');
+    viewer.client.emit('search_players', { query: 'gab' });
+    const found = await search;
+    expect(found.results).toContainEqual(expect.objectContaining({
+      id: 'g_gabetest0002',
+      name: 'Gabe',
+      kind: 'guest',
+      online: false,
+    }));
+
+    [g1, g2, viewer].forEach((c) => c.client.close());
+    await sleep(150);
+  });
+
+  test('account profiles show ranked data and real match stats after a game', async () => {
+    const rtdb = getRtdb();
+    await rtdb.ref('users/prof-acc-a').set({ username: 'AccAlice' });
+    await rtdb.ref('users/prof-acc-b').set({ username: 'AccBob' });
+
+    const { clients, starts } = await setupRoomMatch(port, ['prof-acc-a', 'prof-acc-b']);
+    const [alice, bob] = clients;
+    expect(starts[0].players.find((p) => p.id === alice.payload.playerId).profileId).toBe('prof-acc-a');
+    await Promise.all([waitFor(alice.client, 'match_end'), waitFor(bob.client, 'match_end')]);
+
+    // Stats are written just after match_end; poll briefly for both accounts.
+    let pa = null;
+    let pb = null;
+    for (let i = 0; i < 30 && (!pa || !pb); i++) {
+      await sleep(100);
+      const r1 = waitFor(alice.client, 'player_profile');
+      alice.client.emit('get_profile', { profileId: 'prof-acc-a' });
+      pa = (await r1).profile;
+      const r2 = waitFor(bob.client, 'player_profile');
+      bob.client.emit('get_profile', { profileId: 'prof-acc-b' });
+      pb = (await r2).profile;
+      if (pa && pb && (pa.stats.matches < 1 || pb.stats.matches < 1)) {
+        pa = null;
+        pb = null;
+      }
+    }
+    expect(pa).toBeTruthy();
+    expect(pb).toBeTruthy();
+    expect(pa).toMatchObject({ name: 'AccAlice', kind: 'account', online: true });
+    expect(pb).toMatchObject({ name: 'AccBob', kind: 'account', online: true });
+    expect(pa.ranked).toMatchObject({ elo: 1000, wins: 0, losses: 0, games: 0 });
+    expect(pa.stats.matches).toBeGreaterThanOrEqual(1);
+    expect(pb.stats.matches).toBeGreaterThanOrEqual(1);
+    expect(pa.stats.bestScore).toBeGreaterThan(0);
+    expect(pb.stats.bestScore).toBeGreaterThan(0);
+    expect(pa.stats.wins + pa.stats.losses).toBeGreaterThanOrEqual(1);
+
+    [alice, bob].forEach((c) => c.client.close());
+    await sleep(150);
+  });
+
+  test('a guest profile cannot be renamed or claimed by another client', async () => {
+    const victimKey = 'a'.repeat(48);
+    const attackerKey = 'b'.repeat(48);
+    const victim = await connectGuest(port, 'Victim', { profileId: 'g_victim000001', profileKey: victimKey });
+    expect(victim.payload.profileId).toBe('g_victim000001');
+    victim.client.close();
+    await sleep(120);
+
+    // The same browser reconnects with the same id and key: same profile.
+    const again = await connectGuest(port, 'Victim', { profileId: 'g_victim000001', profileKey: victimKey });
+    expect(again.payload.profileId).toBe('g_victim000001');
+
+    // Another client presents the public id with a different key and name.
+    const attacker = await connectGuest(port, 'Hacker', { profileId: 'g_victim000001', profileKey: attackerKey });
+    expect(attacker.payload.profileId).not.toBe('g_victim000001');
+    expect(attacker.payload.profileId).toMatch(/^g_[a-z0-9]{8,24}$/);
+
+    const lookup = waitFor(again.client, 'player_profile');
+    again.client.emit('get_profile', { profileId: 'g_victim000001' });
+    const profile = (await lookup).profile;
+    expect(profile.name).toBe('Victim');
+    const serialized = JSON.stringify(profile);
+    expect(serialized).not.toContain(victimKey);
+    expect(serialized).not.toContain('keyHash');
+
+    // Without the private key, a bound profile is not handed over either.
+    const keyless = await connectGuest(port, 'NoKey', { profileId: 'g_victim000001' });
+    expect(keyless.payload.profileId).not.toBe('g_victim000001');
+
+    [again, attacker, keyless].forEach((c) => c.client.close());
+    await sleep(150);
   });
 
   test('daily board keeps each player best score and lists the top rows', async () => {

@@ -2,6 +2,7 @@
 
 const firebase = require('./firebase');
 const { getRankForElo } = require('./elo');
+const { isGuestProfileId, recordGuestMatch } = require('./profiles');
 
 /**
  * Submit match results to Firebase
@@ -48,20 +49,47 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
     const timestamp = Date.now();
     const matchDuration = Math.floor((timestamp - startedAt) / 1000);
     const placements = calculatePlacements(players, winnerIds);
+    // Snapshot score and kills now: endMatch resets every player as soon as it
+    // continues, so values read after an await would be zero.
+    const frozen = new Map();
+    players.forEach((p) => {
+      if (!p) return;
+      frozen.set(p.id, {
+        score: Math.max(0, Math.floor(Number(p.score) || 0)),
+        kills: Math.max(0, Number(p.kills) || 0),
+        placement: placements[p.id],
+      });
+    });
 
-    // Only real accounts are tracked. Guests (temporary socket ids, including
-    // Newgrounds players) and bots must not create stats entries: nobody could
-    // read them, and guests could churn ids to grow the database.
+    // Guests have no account, but a guest with a browser-saved profile id
+    // still gets a public profile with match stats. Never touches the
+    // account stats nodes above.
+    const trackedGuests = players.filter(
+      (p) => p && p.isGuest && !p.isBot && p.firebaseUid && isGuestProfileId(p.profileId)
+    );
+    for (const guest of trackedGuests) {
+      const snap = frozen.get(guest.id) || { placement: 0, kills: 0, score: 0 };
+      const guestName = sanitizeUsername(guest.displayName) || 'Player';
+      await recordGuestMatch(rtdb, guest.profileId, guestName, {
+        placement: snap.placement,
+        won: winnerIds.includes(guest.id),
+        kills: snap.kills,
+        score: snap.score,
+      });
+    }
+
+    // Only real accounts create multiplayer stats entries: nobody could read
+    // throwaway socket-id stats, and churning ids would grow the database.
     const trackedPlayers = players.filter((p) => p && p.firebaseUid && !p.isGuest && !p.isBot);
     if (trackedPlayers.length === 0) {
       return;
     }
 
     for (const player of trackedPlayers) {
-
-      const placement = placements[player.id];
+      const snap = frozen.get(player.id) || { placement: 0, kills: 0, score: 0 };
+      const placement = snap.placement;
       const isWinner = winnerIds.includes(player.id);
-      const kills = player.kills || 0;
+      const kills = snap.kills;
       const username = await resolveUsername(player.firebaseUid) || `Player_${player.firebaseUid.slice(0, 6)}`;
 
       const statsEntry = {
@@ -69,7 +97,7 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
         timestamp,
         placement,
         kills,
-        score: Math.floor(player.score || 0),
+        score: snap.score,
         survived: Math.floor(matchDuration),
         won: isWinner,
         username,
@@ -80,7 +108,7 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
         serverVerified: true
       });
 
-      await updatePlayerStats(player.firebaseUid, placement, isWinner, kills, username);
+      await updatePlayerStats(player.firebaseUid, placement, isWinner, kills, username, snap.score);
     }
 
     await rtdb.ref(`multiplayer/matches/${matchId}`).set({
@@ -105,9 +133,10 @@ async function submitMatchResults(matchId, players, winnerIds, startedAt = Date.
  * @param {boolean} won - Did player win?
  * @param {number} kills - Kills in this match
  */
-async function updatePlayerStats(uid, placement, won, kills, username = null) {
+async function updatePlayerStats(uid, placement, won, kills, username = null, score = 0) {
   const rtdb = firebase.getRtdb();
   if (!rtdb) return;
+  const scoreValue = Math.max(0, Math.floor(Number(score) || 0));
 
   const statsRef = rtdb.ref(`multiplayer/stats/${uid}`);
 
@@ -121,6 +150,7 @@ async function updatePlayerStats(uid, placement, won, kills, username = null) {
         totalKills: kills,
         top3Finishes: placement <= 3 ? 1 : 0,
         bestPlacement: placement,
+        bestScore: scoreValue,
         lastMatch: Date.now()
       };
     }
@@ -134,6 +164,7 @@ async function updatePlayerStats(uid, placement, won, kills, username = null) {
       totalKills: (current.totalKills || 0) + kills,
       top3Finishes: (current.top3Finishes || 0) + (placement <= 3 ? 1 : 0),
       bestPlacement: Math.min(current.bestPlacement || 999, placement),
+      bestScore: Math.max(Number(current.bestScore || 0), scoreValue),
       lastMatch: Date.now()
     };
 
