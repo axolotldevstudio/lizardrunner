@@ -144,8 +144,8 @@ cd /home/ubuntu/lizardrunner
 git pull --ff-only
 cd lizardserver
 npm ci --omit=dev
-# PM2:
-pm2 restart lizard-runner --update-env
+# PM2 (re-reads ecosystem.config.cjs so changed memory limits apply):
+pm2 startOrRestart ecosystem.config.cjs --update-env
 # or systemd:
 sudo systemctl restart lizard-runner
 ```

@@ -26,28 +26,24 @@
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
+const { LANE_COUNT, TRACK_PLAYER_X } = require('../constants');
 
-const LANE_COUNT = 4;
-const TRACK_PLAYER_X = 100; // same value as constants.js
 const CLOCK_TICKS_PER_SECOND = 100; // Linux USER_HZ
 
 const argv = process.argv.slice(2);
 const mode = argv[0] || 'help';
 
 const counters = {
-  connects: 0,
-  ready: 0,
   connectErrors: 0,
   statusErrors: 0,
   disconnects: 0,
-  matchesStarted: 0,
-  matchesEnded: 0,
+  playerStarts: 0, // match_start events: two per 1v1 match
+  playerEnds: 0, // match_end events: two per 1v1 match
   states: 0,
   stateBytes: 0,
   stateBytesSamples: 0,
   latencySumMs: 0,
   latencyCount: 0,
-  gapEvents: 0,
   inputsSent: 0,
   deathReasons: {},
   // Only for the current measured window:
@@ -57,9 +53,9 @@ const counters = {
 };
 
 const ADDITIVE_FIELDS = [
-  'connects', 'ready', 'connectErrors', 'statusErrors', 'disconnects',
-  'matchesStarted', 'matchesEnded', 'states', 'stateBytes', 'stateBytesSamples',
-  'latencySumMs', 'latencyCount', 'gapEvents', 'inputsSent',
+  'connectErrors', 'statusErrors', 'disconnects', 'playerStarts', 'playerEnds',
+  'states', 'stateBytes', 'stateBytesSamples', 'latencySumMs', 'latencyCount',
+  'inputsSent',
 ];
 
 const bots = [];
@@ -160,6 +156,8 @@ async function sampleStatus() {
 }
 
 async function runServe() {
+  // Set test mode before loading server.js. Running server.js directly forces
+  // NODE_ENV=production, so this script requires it instead of spawning it.
   process.env.NODE_ENV = 'test';
   process.env.VERBOSE_LOGS = 'false';
   delete process.env.DEBUG;
@@ -355,7 +353,6 @@ function onState(bot, state) {
   if (bot.lastStateAt) {
     const gap = now - bot.lastStateAt;
     if (gap > 250) {
-      counters.gapEvents += 1;
       counters.winGapEvents += 1;
       if (gap > counters.winGapMaxMs) counters.winGapMaxMs = gap;
     }
@@ -388,14 +385,10 @@ function createBot(index) {
   };
   bots.push(bot);
 
-  socket.on('connect', () => {
-    counters.connects += 1;
-  });
   socket.on('connected', () => {
     // The server sends 'connected' after auth and username lookup, and its
     // event handlers are ready by then. Open the queue from here.
     bot.ready = true;
-    counters.ready += 1;
     socket.emit('find_match', { mode: 'casual' });
   });
   socket.on('connect_error', () => {
@@ -419,13 +412,13 @@ function createBot(index) {
       clearTimeout(bot.requeueTimer);
       bot.requeueTimer = null;
     }
-    counters.matchesStarted += 1;
+    counters.playerStarts += 1;
   });
   socket.on('state', (state) => {
     onState(bot, state);
   });
   socket.on('match_end', (payload) => {
-    if (bot.inMatch) counters.matchesEnded += 1;
+    if (bot.inMatch) counters.playerEnds += 1;
     const own = payload && Array.isArray(payload.players) && bot.playerId
       ? payload.players.find((player) => player && player.id === bot.playerId)
       : null;
@@ -491,6 +484,8 @@ async function measureWindow(seconds, serverPid) {
     }
   });
   const avgInMatches = matchedCount ? matchedSum / matchedCount : 0;
+  // Average per player in a live match. Players in the 3 s countdown or in a
+  // requeue wait are not in the denominator, so this is approximate during churn.
   const latencyDeltaCount = after.latencyCount - before.latencyCount;
   const latencyDeltaSum = after.latencySumMs - before.latencySumMs;
   const memory = lastStatus && lastStatus.memory ? lastStatus.memory : {};
@@ -524,8 +519,8 @@ async function measureWindow(seconds, serverPid) {
     stateBytes: byteSamples > 0
       ? Math.round((after.stateBytes - before.stateBytes) / byteSamples)
       : null,
-    matchesStarted: after.matchesStarted - before.matchesStarted,
-    matchesEnded: after.matchesEnded - before.matchesEnded,
+    playerStarts: after.playerStarts - before.playerStarts,
+    playerEnds: after.playerEnds - before.playerEnds,
     disconnects: after.disconnects - before.disconnects,
     connectErrors: after.connectErrors - before.connectErrors,
     statusErrors: after.statusErrors - before.statusErrors,

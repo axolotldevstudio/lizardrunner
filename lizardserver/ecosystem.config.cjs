@@ -1,5 +1,6 @@
 // PM2 process file for self-hosting the Lizard Runner server.
 // Start: pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
+// After changing this file: pm2 startOrRestart ecosystem.config.cjs --update-env
 //
 // Memory defaults: Node may use up to 1024 MB of heap and PM2 restarts the
 // process if total memory passes 1200 MB. That fits on a 4 GB machine (for
