@@ -18,13 +18,13 @@ User=ubuntu
 Group=ubuntu
 WorkingDirectory=/home/ubuntu/lizardrunner/lizardserver
 EnvironmentFile=/home/ubuntu/lizardrunner/lizardserver/.env
-ExecStart=/usr/bin/node --max-old-space-size=256 server.js
+ExecStart=/usr/bin/node --max-old-space-size=1024 server.js
 Restart=always
 RestartSec=3
 KillSignal=SIGTERM
 TimeoutStopSec=8
-MemoryHigh=320M
-MemoryMax=384M
+MemoryHigh=1100M
+MemoryMax=1200M
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

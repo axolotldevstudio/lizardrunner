@@ -35,8 +35,8 @@ A few practical tips for laptop hosting:
    also corrupts SD cards/SSDs less often when the machine is shut down cleanly.
 4. Do not expose port 3001 straight to the internet from home. Use Cloudflare
    Tunnel or Tailscale Funnel so you get HTTPS/WSS without opening router ports.
-5. Limit the Node heap (the included PM2 and systemd files cap it at 256 MB
-   heap / 300-384 MB memory) and keep logs quiet (`VERBOSE_LOGS` off).
+5. Limit the Node heap (the included PM2 and systemd files cap it at 1024 MB
+   heap / 1200 MB memory) and keep logs quiet (`VERBOSE_LOGS` off).
 6. Put the machine somewhere with airflow; the N100 is low power but a closed
    laptop cabinet still gets hot.
 
